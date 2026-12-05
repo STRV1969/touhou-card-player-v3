@@ -47,7 +47,9 @@ describe("encodeEvent / decodeEvent", () => {
   });
 
   it("recognises every shipped event type", () => {
-    for (const type of ["addCard", "pickEvent", "syncStart", "broadcastPlayerNames", "chat"]) {
+    for (const type of [
+      "addCard", "pickEvent", "syncStart", "syncAudioTuning", "broadcastPlayerNames", "chat",
+    ]) {
       expect(isKnownEventType(type)).toBe(true);
     }
   });

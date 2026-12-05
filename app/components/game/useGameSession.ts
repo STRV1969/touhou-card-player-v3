@@ -9,7 +9,10 @@ import {
 } from "../../types/GameTypes";
 import { GameJudge } from "../../types/GameJudge";
 import { ClientConnection, GamePeer } from "../../types/GamePeer";
-import type { Event, EventBroadcastPlayerNames, EventChat, EventNotifyName, EventSyncSettings } from "../../types/GameEvents";
+import type {
+  Event, EventBroadcastPlayerNames, EventChat, EventNotifyName, EventSyncAudioTuning,
+  EventSyncSettings,
+} from "../../types/GameEvents";
 import type { OuterRefObject } from "../../types/GameJudge";
 import { MaxDeckColumns, MaxDeckRows } from "../../lib/geometry";
 import { loadPlayerName, savePlayerName } from "../../lib/persistence";
@@ -51,6 +54,8 @@ export type GameSessionProps = {
   playingOrder: Array<CharacterId>;
   playbackSetting: PlaybackSetting;
   musicStartTimestamp: number;
+  tempo: number;
+  pitchSemitones: number;
   notifyGameStart: (order: Array<CharacterId> | null) => Array<CharacterId>;
   notifyGameEnd: () => void;
   notifyPauseMusic: () => void;
@@ -62,6 +67,8 @@ export type GameSessionProps = {
   setCharacterTemporaryDisabled: (map: Map<CharacterId, boolean>) => void;
   setMusicSelection: (map: MusicSelectionMap) => void;
   setPlaybackSetting: (setting: PlaybackSetting) => void;
+  setRemoteAudioTuning: (tempo: number, pitchSemitones: number) => void;
+  setRandomTuningSuppressed: (suppressed: boolean) => void;
 };
 
 export type GameSession = {
@@ -106,6 +113,8 @@ export type GameSession = {
   isMelee: boolean;
   isNoOpponent: boolean;
   isServerClientObserver: boolean;
+  /** True while the session uses the LAN PeerServer instead of the public PeerJS cloud. */
+  isLanMode: boolean;
   is1v1: boolean;
   startButton: StartButtonModel;
   opponentButton: OpponentButtonModel;
@@ -146,9 +155,10 @@ export type GameSession = {
 export function useGameSession(props: GameSessionProps): GameSession {
   const {
     data, musicSelection, currentCharacterId, characterTemporaryDisabled, playingOrder,
-    playbackSetting, musicStartTimestamp, notifyGameStart, notifyGameEnd,
+    playbackSetting, musicStartTimestamp, tempo, pitchSemitones, notifyGameStart, notifyGameEnd,
     notifyPauseMusic, notifyPlayMusic, notifyPlayCountdownAudio, setNextSongPRNGSeed,
     setCurrentCharacterId, setPlayingOrder, setCharacterTemporaryDisabled, setPlaybackSetting,
+    setRemoteAudioTuning, setRandomTuningSuppressed,
   } = props;
 
   // region state
@@ -192,6 +202,9 @@ export function useGameSession(props: GameSessionProps): GameSession {
   // let the rules engine and the event handlers mutate two different instances, silently
   // dropping half of every update.
   const [judge] = useState<GameJudge>(() => new GameJudge(outerRef));
+  // The LAN mode is a transport choice and a server role; the judge rules stay identical to PvP.
+  // It is separate from `matchType` so every `MatchType.Server` rule continues to work.
+  const [isLanMode, setIsLanMode] = useState(false);
   // The local player's name is the judge's player slot; there is no second copy of it.
   const myName = judge.players[judge.myPlayerIndex]?.name ?? "";
   const [remotePlayerIdInput, setRemotePlayerIdInput] = useState<string>("");
@@ -391,9 +404,18 @@ export function useGameSession(props: GameSessionProps): GameSession {
       playbackDuration: playbackSetting.playbackDuration,
       deckColumns: judge.deckColumns,
       deckRows: judge.deckRows,
+      randomPitch: playbackSetting.randomPitch,
+      randomTempo: playbackSetting.randomTempo,
     } as EventSyncSettings, id);
+    peer.sendEventToClient({
+      type: "syncAudioTuning",
+      tempo,
+      pitchSemitones,
+      randomPitch: playbackSetting.randomPitch,
+      randomTempo: playbackSetting.randomTempo,
+    } as EventSyncAudioTuning, id);
     markJudgeChanged();
-  }, [judge, peer, playbackSetting, markJudgeChanged]);
+  }, [judge, peer, playbackSetting, tempo, pitchSemitones, markJudgeChanged]);
 
   const handleConnectedToServer = useCallback(() => {
     if (judge.players.length <= 1) {
@@ -436,7 +458,27 @@ export function useGameSession(props: GameSessionProps): GameSession {
             ...playbackSetting,
             randomStartPosition: event.randomStartPosition,
             playbackDuration: event.playbackDuration,
+            randomPitch: typeof event.randomPitch === "boolean"
+              ? event.randomPitch : playbackSetting.randomPitch,
+            randomTempo: typeof event.randomTempo === "boolean"
+              ? event.randomTempo : playbackSetting.randomTempo,
           });
+        }
+        break;
+      }
+
+      case "syncAudioTuning": {
+        if (!judge.isServer()) {
+          setRemoteAudioTuning(event.tempo, event.pitchSemitones);
+          if (typeof event.randomPitch === "boolean" || typeof event.randomTempo === "boolean") {
+            setPlaybackSetting({
+              ...playbackSetting,
+              randomPitch: typeof event.randomPitch === "boolean"
+                ? event.randomPitch : playbackSetting.randomPitch,
+              randomTempo: typeof event.randomTempo === "boolean"
+                ? event.randomTempo : playbackSetting.randomTempo,
+            });
+          }
         }
         break;
       }
@@ -526,10 +568,32 @@ export function useGameSession(props: GameSessionProps): GameSession {
       }
     }
   }, [
-    judge, peer, playbackSetting, setPlaybackSetting, notifyPauseMusic, notifyPlayMusic,
-    notifyGameEnd, addSystemChatMessage, markJudgeChanged, clearBoardInteraction,
+    judge, peer, playbackSetting, setPlaybackSetting, setRemoteAudioTuning, notifyPauseMusic,
+    notifyPlayMusic, notifyGameEnd, addSystemChatMessage, markJudgeChanged, clearBoardInteraction,
     buildParticipantsMessage, addParticipantsMessage,
   ]);
+
+  // Keep connected clients on the host's tempo/pitch. A slider drag emits many updates, so
+  // debounce the broadcast; syncSettings already carries every other per-match setting.
+  useEffect(() => {
+    if (!judge.isServer() || peer.dataConnectionToClients.length === 0) { return; }
+    const timeout = setTimeout(() => {
+      peer.sendEventToClients({
+        type: "syncAudioTuning",
+        tempo,
+        pitchSemitones,
+        randomPitch: playbackSetting.randomPitch,
+        randomTempo: playbackSetting.randomTempo,
+      } as EventSyncAudioTuning);
+    }, 80);
+    return () => { clearTimeout(timeout); };
+  }, [judge, peer, tempo, pitchSemitones, playbackSetting.randomPitch, playbackSetting.randomTempo]);
+
+  // In a network match only the host draws the random tuning. Clients mirror the values it sends,
+  // so letting them draw locally would make each device hear a different key and speed.
+  useEffect(() => {
+    setRandomTuningSuppressed(!judge.isServer() && (judge.isClient() || judge.isObserver()));
+  }, [judge, judgeVersion, setRandomTuningSuppressed]);
 
   // region effects
 
@@ -555,8 +619,7 @@ export function useGameSession(props: GameSessionProps): GameSession {
         GetLocalizedString(Localization.ChatMessagePeerConnectionError) + " - " + peerError,
       );
     }
-    peer.ensurePeerNotNull();
-  }, [peerError, peer, addSystemChatMessage]);
+  }, [peerError, addSystemChatMessage]);
 
   // Events are delivered straight to the model. The listeners live in GamePeer and are attached
   // when a connection is created, so nothing is lost in the gap between a connection opening and
@@ -635,9 +698,11 @@ export function useGameSession(props: GameSessionProps): GameSession {
   useEffect(() => {
     if (!canPlayGame) { return; }
     const features = getFeatures();
-    const prefill = resolveJoinLink(features.code, features.role);
+    const prefill = resolveJoinLink(features.code, features.role, features.lan ? "1" : null);
     if (prefill === null) { return; }
     judge.matchType = prefill.role === "observer" ? MatchType.Observer : MatchType.Client;
+    setIsLanMode(prefill.lan);
+    peer.setLanMode(prefill.lan);
     setRemotePlayerIdInput(prefill.code);
     peer.ensurePeerNotNull();
     resetOpponentDeck();
@@ -840,14 +905,26 @@ export function useGameSession(props: GameSessionProps): GameSession {
   const switchOpponentType = useCallback(() => {
     if (judge.matchType === MatchType.None) {
       judge.matchType = MatchType.CPU;
+      setIsLanMode(false);
       resetOpponentDeck();
     } else if (judge.matchType === MatchType.CPU) {
       judge.matchType = MatchType.Server;
+      setIsLanMode(true);
+      peer.setLanMode(true);
+      peer.ensurePeerNotNull();
+      disconnectWebRTCIfAny();
+      resetOpponentDeck();
+    } else if (isLanMode && judge.matchType === MatchType.Server) {
+      judge.matchType = MatchType.Server;
+      setIsLanMode(false);
+      peer.setLanMode(false);
       peer.ensurePeerNotNull();
       disconnectWebRTCIfAny();
       resetOpponentDeck();
     } else if (judge.matchType === MatchType.Server) {
       judge.matchType = MatchType.Client;
+      setIsLanMode(false);
+      peer.setLanMode(false);
       peer.ensurePeerNotNull();
       disconnectWebRTCIfAny();
       resetOpponentDeck();
@@ -858,11 +935,15 @@ export function useGameSession(props: GameSessionProps): GameSession {
       resetOpponentDeck();
     } else {
       judge.matchType = MatchType.None;
+      setIsLanMode(false);
+      peer.setLanMode(false);
       disconnectWebRTCIfAny();
       resetOpponentDeck();
     }
     markJudgeChanged();
-  }, [judge, peer, disconnectWebRTCIfAny, resetOpponentDeck, markJudgeChanged]);
+  }, [
+    judge, peer, isLanMode, disconnectWebRTCIfAny, resetOpponentDeck, markJudgeChanged,
+  ]);
 
   const toggleClientObserver = useCallback(() => {
     judge.matchType = judge.matchType === MatchType.Client ? MatchType.Observer : MatchType.Client;
@@ -887,8 +968,10 @@ export function useGameSession(props: GameSessionProps): GameSession {
   const copyJoinUrl = useCallback((role: JoinRole) => {
     const code = peer.peer?.id;
     if (!code || typeof window === "undefined") { return; }
-    navigator.clipboard.writeText(buildJoinUrl(window.location.href, code, role));
-  }, [peer]);
+    navigator.clipboard.writeText(
+      buildJoinUrl(window.location.href, code, role, isLanMode),
+    );
+  }, [peer, isLanMode]);
 
   const copyClientJoinUrl = useCallback(() => { copyJoinUrl("client"); }, [copyJoinUrl]);
   const copyObserverJoinUrl = useCallback(() => { copyJoinUrl("observer"); }, [copyJoinUrl]);
@@ -947,7 +1030,7 @@ export function useGameSession(props: GameSessionProps): GameSession {
     onClick: startOrStopGame,
   });
 
-  const opponentButton = computeOpponentButton(judge, switchOpponentType);
+  const opponentButton = computeOpponentButton(judge, switchOpponentType, isLanMode);
 
   const nextTurnButton = computeNextTurnButton(judge, { isCPU, isServerClientObserver });
   const nextTurnInstruction = computeNextTurnInstruction(judge, { isCPU });
@@ -984,6 +1067,7 @@ export function useGameSession(props: GameSessionProps): GameSession {
     isMelee,
     isNoOpponent,
     isServerClientObserver,
+    isLanMode,
     is1v1,
     startButton,
     opponentButton,

@@ -20,6 +20,8 @@ export class GamePeer {
   peer: Peer | null;
   dataConnectionToServer: DataConnection | null;
   dataConnectionToClients: Array<ClientConnection>;
+  /** True while this peer should use the LAN PeerServer instead of the public PeerJS cloud. */
+  useLanServer: boolean;
   refresh: () => void;
   notifyClientConnected: (id: number) => void;
   notifyClientDisconnected: (id: number) => void;
@@ -38,6 +40,7 @@ export class GamePeer {
     this.peer = null;
     this.dataConnectionToServer = null;
     this.dataConnectionToClients = [];
+    this.useLanServer = false;
     this.refresh = () => {};
     this.notifyClientConnected = () => {};
     this.notifyClientDisconnected = (_id: number) => {};
@@ -99,14 +102,45 @@ export class GamePeer {
     return this.dataConnectionToServer !== null;
   }
 
+  /**
+   * Switches the signaling transport. The public PeerJS cloud and the LAN PeerServer issue
+   * different peer ids, so an existing peer cannot be reused across the switch.
+   */
+  setLanMode(enabled: boolean) {
+    if (this.useLanServer === enabled) { return; }
+    this.useLanServer = enabled;
+    this.disconnect();
+    if (this.peer) {
+      this.peer.destroy();
+      this.peer = null;
+    }
+  }
+
   ensurePeerNotNull(forceReconstructPeer: boolean = false) {
     if (this.peer === null || forceReconstructPeer) {
-      this.peer = new Peer({
-        'iceServers': [
-          { 'urls': 'stun:stun.servcices.mozilla.com' }
-        ],
-        'sdpSemantics': 'unified-plan'
-      } as PeerOptions);
+      // The LAN PeerServer is reverse-proxied under /peerjs on the same origin as the page.
+      // Keeping it same-origin means the browser's existing certificate exception for the LAN
+      // HTTPS page also covers WebSocket signaling.
+      const secure = window.location.protocol === "https:";
+      const pagePort = window.location.port
+        ? Number(window.location.port)
+        : (secure ? 443 : 80);
+      const options: PeerOptions = this.useLanServer
+        ? {
+          host: window.location.hostname,
+          port: pagePort,
+          path: "/peerjs",
+          secure,
+          key: "peerjs",
+          config: { iceServers: [] },
+        }
+        : {
+          'iceServers': [
+            { 'urls': 'stun:stun.servcices.mozilla.com' }
+          ],
+          'sdpSemantics': 'unified-plan'
+        } as PeerOptions;
+      this.peer = new Peer(options);
 
       this.peer.on("error", (err) => {
         console.error("[GamePeer] Peer error:", err);

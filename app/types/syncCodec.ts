@@ -29,6 +29,7 @@ export const KNOWN_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   "syncStart",
   "syncWinnerDetermined",
   "syncSettings",
+  "syncAudioTuning",
 ]);
 
 export function encodeEvent(event: Event): string {

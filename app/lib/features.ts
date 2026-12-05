@@ -6,7 +6,7 @@
  * prefix). Reading them eagerly keeps the value stable for the whole session.
  */
 
-import { JoinCodeParam, JoinRoleParam } from "./joinLink";
+import { JoinCodeParam, JoinLanParam, JoinRoleParam } from "./joinLink";
 
 export type FeatureFlags = {
   /** `?g` — render cards with a pseudo-random tilt. */
@@ -21,6 +21,8 @@ export type FeatureFlags = {
   code: string | null;
   /** `?role=client|observer` — role to prefill for a PvP join link. */
   role: string | null;
+  /** `?lan=1` — join through the LAN PeerServer instead of the public PeerJS cloud. */
+  lan: boolean;
 };
 
 const NoFeatures: FeatureFlags = {
@@ -30,6 +32,7 @@ const NoFeatures: FeatureFlags = {
   cheatcode: null,
   code: null,
   role: null,
+  lan: false,
 };
 
 export function readFeaturesFromSearch(search: string): FeatureFlags {
@@ -41,6 +44,7 @@ export function readFeaturesFromSearch(search: string): FeatureFlags {
     cheatcode: params.get("cheatcode"),
     code: params.get(JoinCodeParam),
     role: params.get(JoinRoleParam),
+    lan: params.get(JoinLanParam) === "1",
   };
 }
 

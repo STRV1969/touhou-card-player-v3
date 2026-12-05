@@ -34,6 +34,8 @@ export interface GameTabProps {
   playbackState: PlaybackState;
   playbackSetting: PlaybackSetting;
   volume: number;
+  tempo: number;
+  pitchSemitones: number;
   musicStartTimestamp: number;
   notifyGameStart: (order: Array<CharacterId> | null) => Array<CharacterId>;
   notifyGameEnd: () => void;
@@ -47,6 +49,8 @@ export interface GameTabProps {
   setMusicSelection: (map: MusicSelectionMap) => void;
   setPlaybackSetting: (setting: PlaybackSetting) => void;
   setVolume: (volume: number) => void;
+  setRemoteAudioTuning: (tempo: number, pitchSemitones: number) => void;
+  setRandomTuningSuppressed: (suppressed: boolean) => void;
 }
 
 /**
@@ -278,7 +282,9 @@ function GameTab(props: GameTabProps) {
           myName={session.myName}
           onMyNameChange={session.setMyName}
           isServer={judge.isServer()}
+          isLan={session.isLanMode}
           sharedCode={peer.peer?.id ?? null}
+          error={session.peerError}
           joinCode={session.remotePlayerIdInput}
           onJoinCodeChange={session.setRemotePlayerIdInput}
           onConnect={actions.connectToServer}

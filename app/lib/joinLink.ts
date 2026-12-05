@@ -9,10 +9,13 @@ export type JoinRole = "client" | "observer";
 
 export const JoinCodeParam = "code";
 export const JoinRoleParam = "role";
+export const JoinLanParam = "lan";
 
 export type JoinPrefill = {
   code: string;
   role: JoinRole;
+  /** Join through the LAN PeerServer rather than the public PeerJS cloud. */
+  lan: boolean;
 };
 
 /**
@@ -24,18 +27,30 @@ export type JoinPrefill = {
  */
 export function resolveJoinLink(
   code: string | null | undefined, role: string | null | undefined,
+  lan: string | null | undefined,
 ): JoinPrefill | null {
   if (!code) { return null; }
-  return { code, role: role === "observer" ? "observer" : "client" };
+  return {
+    code,
+    role: role === "observer" ? "observer" : "client",
+    lan: lan === "1" || lan === "true",
+  };
 }
 
 /**
  * Builds the URL a server shares. Existing query parameters are preserved so the recipient keeps
- * flags such as `locale` or `r2`; only the code and role are overwritten.
+ * flags such as `locale` or `r2`; only the code, role and transport are overwritten.
  */
-export function buildJoinUrl(href: string, code: string, role: JoinRole): string {
+export function buildJoinUrl(
+  href: string, code: string, role: JoinRole, lan: boolean = false,
+): string {
   const url = new URL(href);
   url.searchParams.set(JoinCodeParam, code);
   url.searchParams.set(JoinRoleParam, role);
+  if (lan) {
+    url.searchParams.set(JoinLanParam, "1");
+  } else {
+    url.searchParams.delete(JoinLanParam);
+  }
   return url.toString();
 }

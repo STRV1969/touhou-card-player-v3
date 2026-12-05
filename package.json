@@ -3,13 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/sync-soundtouch-worklet.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/sync-soundtouch-worklet.mjs",
     "build": "next build",
     "start": "next start",
+    "lan": "npm run build && node scripts/lan-server.mjs",
+    "lan:serve": "node scripts/lan-server.mjs",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sync:audio": "node scripts/sync-soundtouch-worklet.mjs"
   },
   "dependencies": {
     "@base-ui-components/react": "^1.0.0-rc.0",
@@ -17,11 +22,14 @@
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^7.3.6",
     "@mui/material": "^7.3.6",
+    "@soundtouchjs/audio-worklet": "^2.1.1",
     "js-sha256": "^0.11.1",
     "next": "^16.0.8",
+    "peer": "^1.0.2",
     "peerjs": "^1.5.5",
     "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "react-dom": "19.2.0",
+    "selfsigned": "^2.4.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

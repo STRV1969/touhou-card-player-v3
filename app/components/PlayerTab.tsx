@@ -28,12 +28,18 @@ export interface PlayerTabProps {
   playbackSetting: PlaybackSetting;
   playbackState: PlaybackState;
   volume: number;
+  tempo: number;
+  pitchSemitones: number;
+  audioEngineError?: string;
   setCharacterTemporaryDisabled: (map: Map<CharacterId, boolean>) => void;
   setPlayingOrder: (order: Array<CharacterId>) => void;
   setCurrentCharacterId: (characterId: CharacterId) => void;
   setPlaybackSetting: (setting: PlaybackSetting) => void;
   setPlaybackTime?: (time: number) => void;
   setVolume: (volume: number) => void;
+  setTempo: (tempo: number) => void;
+  setPitchSemitones: (semitones: number) => void;
+  resetAudioTuning: () => void;
   onNextMusic: () => void;
   onPreviousMusic: () => void;
   onPlay(): void;
@@ -48,6 +54,8 @@ export default function PlayerTab({
   playbackSetting, setPlaybackSetting, setPlaybackTime,
   playbackState,
   volume, setVolume,
+  tempo, pitchSemitones, audioEngineError,
+  setTempo, setPitchSemitones, resetAudioTuning,
 }: PlayerTabProps) {
 
   const [hoveringCharacterId, setHoveringCharacterId] = useState<CharacterId | null>(null);
@@ -238,6 +246,12 @@ export default function PlayerTab({
           volume={volume}
           setPlaybackTime={setPlaybackTime}
           setVolume={setVolume}
+          tempo={tempo}
+          pitchSemitones={pitchSemitones}
+          audioEngineError={audioEngineError}
+          onTempoChange={setTempo}
+          onPitchChange={setPitchSemitones}
+          onResetTuning={resetAudioTuning}
           onNextMusic={onNextMusic}
           onPreviousMusic={onPreviousMusic}
           onPlay={onPlay}
@@ -291,12 +305,40 @@ export default function PlayerTab({
               }}
             >{GetLocalizedString(Localization.PlayerTabCountdown)}</Button>
           </Stack>
-          <Stack direction="row" spacing={1} width="100%" alignItems="center" justifyContent="center">
+          <Stack
+            direction="row"
+            spacing={1}
+            width="100%"
+            alignItems="center"
+            justifyContent="center"
+            useFlexGap
+            flexWrap="wrap"
+          >
             <Button
               variant={displayHidden ? "contained" : "outlined"}
               sx={{ width: "8rem", fontFamily: NoFontFamily }}
               onClick={() => { setDisplayHidden(!displayHidden); }}
             >{GetLocalizedString(Localization.PlayerTabHideDisplay)}</Button>
+            <Button
+              variant={playbackSetting.randomPitch ? "contained" : "outlined"}
+              sx={{ width: "8rem", fontFamily: NoFontFamily }}
+              onClick={() => {
+                setPlaybackSetting({
+                  ...playbackSetting,
+                  randomPitch: !playbackSetting.randomPitch,
+                });
+              }}
+            >{GetLocalizedString(Localization.PlayerTabRandomPitch)}</Button>
+            <Button
+              variant={playbackSetting.randomTempo ? "contained" : "outlined"}
+              sx={{ width: "8rem", fontFamily: NoFontFamily }}
+              onClick={() => {
+                setPlaybackSetting({
+                  ...playbackSetting,
+                  randomTempo: !playbackSetting.randomTempo,
+                });
+              }}
+            >{GetLocalizedString(Localization.PlayerTabRandomTempo)}</Button>
           </Stack>
           <Stack direction="row" paddingTop={1} spacing={1} width="100%" alignItems="center" justifyContent="center">
             <TextField

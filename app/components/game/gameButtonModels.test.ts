@@ -124,8 +124,24 @@ describe("computeOpponentButton", () => {
       const model = computeOpponentButton(newJudge(matchType), noClick);
       expect(model.text).toBe(GetLocalizedString(expected));
       expect(model.matchType).toBe(matchType);
+      expect(model.isLan).toBe(false);
       expect(model.isServerClientObserver).toBe(isServerClientObserver);
       expect(model.onClick).toBe(noClick);
+    }
+  });
+
+  it("labels the LAN roles separately", () => {
+    const cases: Array<[MatchType, LocalizedString]> = [
+      [MatchType.Server, Localization.GameOpponentLAN],
+      [MatchType.Client, Localization.GameOpponentLANAsClient],
+      [MatchType.Observer, Localization.GameOpponentLANAsObserver],
+    ];
+
+    for (const [matchType, expected] of cases) {
+      const model = computeOpponentButton(newJudge(matchType), noClick, true);
+      expect(model.text).toBe(GetLocalizedString(expected));
+      expect(model.isLan).toBe(true);
+      expect(model.isServerClientObserver).toBe(true);
     }
   });
 });

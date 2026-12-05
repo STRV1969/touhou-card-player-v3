@@ -125,6 +125,21 @@ export type EventSyncSettings = {
   playbackDuration: number;
   deckColumns: number;
   deckRows: number;
+  /** Host's random-tuning switches; clients mirror them but do not draw their own values. */
+  randomPitch?: boolean;
+  randomTempo?: boolean;
+}
+
+/**
+ * A lightweight tuning update. Unlike syncSettings this must not reset the judge: it is sent
+ * whenever the host moves the tempo or pitch slider, including during an active match.
+ */
+export type EventSyncAudioTuning = {
+  type: "syncAudioTuning";
+  tempo: number;
+  pitchSemitones: number;
+  randomPitch?: boolean;
+  randomTempo?: boolean;
 }
 
 export type EventNotifyName = {
@@ -171,7 +186,8 @@ export type Event = (
   EventSyncNextTurn |
   EventSyncStart |
   EventSyncWinnerDetermined |
-  EventSyncSettings
+  EventSyncSettings |
+  EventSyncAudioTuning
 );
 
 /** Every event carries a discriminant we can use for exhaustive handling. */

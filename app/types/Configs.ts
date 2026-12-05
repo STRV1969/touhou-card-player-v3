@@ -121,6 +121,8 @@ enum PlaybackState {
 type PlaybackSetting = {
   countdown: boolean;
   randomStartPosition: boolean;
+  randomPitch: boolean;
+  randomTempo: boolean;
   playbackDuration: number;
 }
 

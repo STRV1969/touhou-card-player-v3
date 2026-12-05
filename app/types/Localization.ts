@@ -41,6 +41,11 @@ const Localization = {
   PlayerTabCountdown: u("Countdown", "倒计时", "カウントダウン"),
   PlayerTabPlaybackDurationLabel: u("Playback Duration (s; 0 = inf)", "播放时长（秒；0 = 无限）", "再生時間（秒；0 = 無制限）"),
   PlayerTabHideDisplay: u("Hide Display", "隐藏显示", "表示を隠す"),
+  PlayerTabRandomPitch: u("Random Pitch", "随机音调", "ランダムキー"),
+  PlayerTabRandomTempo: u("Random Tempo", "随机倍速", "ランダム速度"),
+  PlayerTabTempo: u("Tempo", "倍速", "速度"),
+  PlayerTabPitch: u("Pitch", "变调", "キー"),
+  PlayerTabResetTuning: u("Reset", "重置", "リセット"),
 
   ConfigTabCardCollection: u("Card Collection", "卡面图集", "カード画像集"),
   ConfigTabMusicSource: u("Music Source", "音乐源", "音楽ソース"),
@@ -68,6 +73,9 @@ const Localization = {
   
   GameOpponentNoOpponent: u("No Opponent", "无对手", "対戦相手なし"),
   GameOpponentCPUOpponent: u("CPU Opponent", "电脑对手", "CPU 対戦相手"),
+  GameOpponentLAN: u("LAN Mode", "局域网模式", "LAN モード"),
+  GameOpponentLANAsClient: u("LAN Mode (as Client)", "局域网模式（作为客户端）", "LAN モード（クライアント側）"),
+  GameOpponentLANAsObserver: u("LAN Mode (as Observer)", "局域网模式（作为观战者）", "LAN モード（観戦者）"),
   GameOpponentRemoteAsServer: u("PvP (as Server)", "玩家对战（作为服务器）", "対戦（サーバー側）"),
   GameOpponentRemoteAsClient: u("PvP (as Client)", "玩家对战（作为客户端）", "対戦（クライアント側）"),
   GameOpponentRemoteAsObserver: u("PvP (as Observer)", "玩家对战（作为观察者）", "対戦（観戦者）"),
@@ -104,6 +112,11 @@ const Localization = {
     "将此代码分享给你的朋友以让他们加入你的游戏。如果有多个非观战者客户端连接，游戏将变为混战模式。若生成时间超过10秒请重试。",
     "このコードを友達に共有すると、ゲームに参加できます。観戦者以外のクライアントが複数接続すると、乱戦モードになります。生成に10秒以上かかる場合は再試行してください。"
   ),
+  GameConnectLANShareCodeInstruction: u(
+    "LAN mode: keep this page open and have players on the same network open the join link below. Open this page through the HTTPS LAN address printed by the server so the link works on other devices.",
+    "局域网模式：请保持此页面开启，同一局域网内的玩家打开下方链接加入。请使用服务器启动时输出的 HTTPS 局域网地址打开本页，这样分享的链接才能在其他设备上使用。",
+    "LAN モード：このページを開いたまま、同じネットワークのプレイヤーが下の参加リンクを開いてください。他の端末でもリンクを開けるよう、サーバー起動時に表示された HTTPS の LAN アドレスからこのページを開いてください。"
+  ),
   GameConnectEnterCodeInstruction: u(
     "Enter the share code provided by your friend to join their game:",
     "输入你的朋友提供的分享代码以加入他们的游戏：",
@@ -113,6 +126,11 @@ const Localization = {
     "Generating connection ID...",
     "正在生成连接ID...",
     "接続 ID を生成中..."
+  ),
+  GameConnectionIdGenerationFailed: u(
+    "Could not generate a connection ID. Check your network connection; for LAN mode, start the app with npm run lan and reload this page.",
+    "无法生成连接ID。请检查网络连接；局域网模式请确认使用 npm run lan 启动服务，然后刷新页面。",
+    "接続 ID を生成できませんでした。ネットワーク接続を確認してください。LAN モードの場合は npm run lan で起動し、ページを再読み込みしてください。"
   ),
   GameConnectionRetryGeneration: u(
     "Retry Generation",

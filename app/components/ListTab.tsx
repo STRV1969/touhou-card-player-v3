@@ -18,10 +18,16 @@ export interface ListTabProps {
   duration: number;
   playbackState: PlaybackState;
   volume: number;
+  tempo: number;
+  pitchSemitones: number;
+  audioEngineError?: string;
   setCurrentCharacterId: (id: string) => void;
   setCharacterTemporaryDisabled: (map: Map<string, boolean>) => void;
   setPlaybackTime?: (time: number) => void;
   setVolume: (volume: number) => void;
+  setTempo: (tempo: number) => void;
+  setPitchSemitones: (semitones: number) => void;
+  resetAudioTuning: () => void;
   onNextMusic: () => void;
   onPreviousMusic: () => void;
   onPlay(): void;
@@ -56,6 +62,12 @@ export default function ListTab(props: ListTabProps) {
         volume={props.volume}
         setPlaybackTime={props.setPlaybackTime}
         setVolume={props.setVolume}
+        tempo={props.tempo}
+        pitchSemitones={props.pitchSemitones}
+        audioEngineError={props.audioEngineError}
+        onTempoChange={props.setTempo}
+        onPitchChange={props.setPitchSemitones}
+        onResetTuning={props.resetAudioTuning}
         onNextMusic={props.onNextMusic}
         onPreviousMusic={props.onPreviousMusic}
         onPlay={props.onPlay}

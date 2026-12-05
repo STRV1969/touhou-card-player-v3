@@ -1,5 +1,11 @@
 import { CharacterId, MusicSelectionMap } from "../types/Configs";
 import {
+  clampPitchSemitones,
+  clampTempo,
+  DefaultPitchSemitones,
+  DefaultTempo,
+} from "./audioTuning";
+import {
   DefaultCardWidthPercentage, DefaultDeckColumns, DefaultDeckRows,
   MaxDeckColumns, MaxDeckRows,
 } from "./geometry";
@@ -18,6 +24,8 @@ export const StorageKeys = {
   musicSourceKey: "musicSourceKey",
   playerName: "myName",
   volume: "volume",
+  audioTempo: "audioTempo",
+  audioPitchSemitones: "audioPitchSemitones",
   gameSetting: "gameSetting",
 } as const;
 
@@ -162,6 +170,30 @@ export function loadVolume(): number {
 
 export function saveVolume(volume: number): void {
   writeItem(StorageKeys.volume, String(volume));
+}
+
+export function loadAudioTempo(): number {
+  const raw = readItem(StorageKeys.audioTempo);
+  if (raw === null) { return DefaultTempo; }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) { return DefaultTempo; }
+  return clampTempo(parsed);
+}
+
+export function saveAudioTempo(tempo: number): void {
+  writeItem(StorageKeys.audioTempo, String(clampTempo(tempo)));
+}
+
+export function loadAudioPitchSemitones(): number {
+  const raw = readItem(StorageKeys.audioPitchSemitones);
+  if (raw === null) { return DefaultPitchSemitones; }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) { return DefaultPitchSemitones; }
+  return clampPitchSemitones(parsed);
+}
+
+export function saveAudioPitchSemitones(semitones: number): void {
+  writeItem(StorageKeys.audioPitchSemitones, String(clampPitchSemitones(semitones)));
 }
 
 export type GameSetting = {

@@ -150,7 +150,7 @@ export default function Home() {
   // all, so the link is ignored there rather than revealing a tab the header deliberately hides.
   useEffect(() => {
     if (!canPlayGame) { return; }
-    if (resolveJoinLink(getFeatures().code, getFeatures().role) !== null) {
+    if (resolveJoinLink(getFeatures().code, getFeatures().role, getFeatures().lan ? "1" : null) !== null) {
       setActiveTab(GameTabIndex);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -173,6 +173,8 @@ export default function Home() {
         <audio
           id="audio-element"
           ref={player.audioRef}
+          crossOrigin="anonymous"
+          onLoadStart={player.audioElementProps.onLoadStart}
           onLoadedData={player.audioElementProps.onLoadedData}
           onLoadedMetadata={player.audioElementProps.onLoadedMetadata}
         ></audio>
@@ -255,12 +257,18 @@ export default function Home() {
                 playbackSetting={player.playbackSetting}
                 playbackState={player.playbackState}
                 volume={player.volume}
+                tempo={player.tempo}
+                pitchSemitones={player.pitchSemitones}
+                audioEngineError={player.audioEngineError}
                 setCharacterTemporaryDisabled={setCharacterTemporaryDisabled}
                 setPlayingOrder={setPlayingOrder}
                 setCurrentCharacterId={setCurrentCharacterId}
                 setPlaybackSetting={player.setPlaybackSetting}
                 setPlaybackTime={player.setPlaybackTime}
                 setVolume={player.setVolume}
+                setTempo={player.setTempo}
+                setPitchSemitones={player.setPitchSemitones}
+                resetAudioTuning={player.resetAudioTuning}
                 onPreviousMusic={player.previous}
                 onNextMusic={player.next}
                 onPlay={player.play}
@@ -280,8 +288,14 @@ export default function Home() {
                 duration={player.duration}
                 playbackState={player.playbackState}
                 volume={player.volume}
+                tempo={player.tempo}
+                pitchSemitones={player.pitchSemitones}
+                audioEngineError={player.audioEngineError}
                 setPlaybackTime={player.setPlaybackTime}
                 setVolume={player.setVolume}
+                setTempo={player.setTempo}
+                setPitchSemitones={player.setPitchSemitones}
+                resetAudioTuning={player.resetAudioTuning}
                 onNextMusic={player.next}
                 onPreviousMusic={player.previous}
                 onPlay={player.play}
@@ -314,6 +328,8 @@ export default function Home() {
                 playbackState={player.playbackState}
                 playbackSetting={player.playbackSetting}
                 volume={player.volume}
+                tempo={player.tempo}
+                pitchSemitones={player.pitchSemitones}
                 musicStartTimestamp={player.musicStartTimestamp}
                 notifyGameStart={player.startGame}
                 notifyGameEnd={player.endGame}
@@ -325,6 +341,8 @@ export default function Home() {
                 setMusicSelection={setMusicSelection}
                 setPlaybackSetting={player.setPlaybackSetting}
                 setVolume={player.setVolume}
+                setRemoteAudioTuning={player.setRemoteAudioTuning}
+                setRandomTuningSuppressed={player.setRandomTuningSuppressed}
               ></GameTab>
             </TabContainer>
           ]}>

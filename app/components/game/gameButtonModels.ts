@@ -22,6 +22,7 @@ export type StartButtonModel = {
 export type OpponentButtonModel = {
   text: string;
   matchType: MatchType;
+  isLan: boolean;
   isServerClientObserver: boolean;
   onClick: () => void;
 };
@@ -76,8 +77,18 @@ export function computeStartButton(
   };
 }
 
-export function computeOpponentButton(judge: GameJudge, onClick: () => void): OpponentButtonModel {
+export function computeOpponentButton(
+  judge: GameJudge, onClick: () => void, isLan: boolean = false,
+): OpponentButtonModel {
   const text = (() => {
+    if (isLan) {
+      switch (judge.matchType) {
+        case MatchType.Server: return GetLocalizedString(Localization.GameOpponentLAN);
+        case MatchType.Client: return GetLocalizedString(Localization.GameOpponentLANAsClient);
+        case MatchType.Observer: return GetLocalizedString(Localization.GameOpponentLANAsObserver);
+        default: return GetLocalizedString(Localization.GameOpponentLAN);
+      }
+    }
     switch (judge.matchType) {
       case MatchType.None: return GetLocalizedString(Localization.GameOpponentNoOpponent);
       case MatchType.CPU: return GetLocalizedString(Localization.GameOpponentCPUOpponent);
@@ -89,6 +100,7 @@ export function computeOpponentButton(judge: GameJudge, onClick: () => void): Op
   return {
     text,
     matchType: judge.matchType,
+    isLan,
     isServerClientObserver: judge.isServerClientObserverMode(),
     onClick,
   };

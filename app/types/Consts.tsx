@@ -37,12 +37,12 @@ const MusicSources: Array<{ key: string; url: string; description: string }> = (
   {
     key: "Netease 163",
     url: "sources_163.json",
-    description: "Music from NetEase Cloud Music (163.com). Note that Netease blocks access from outside China."
+    description: "Music from NetEase Cloud Music (163.com). Note that Netease blocks access from outside China. This mirror does not allow CORS, so the independent tempo/pitch engine cannot process it; use THBWiki."
   },
   {
     key: "Cloudflare R2",
     url: "sources_cloudflare_r2.json",
-    description: "Music hosted in a Cloudflare R2 Bucket. Cloudflare R2 Storage allows developers to store large amounts of unstructured data without the costly egress bandwidth fees associated with typical cloud storage services."
+    description: "Music hosted in a Cloudflare R2 Bucket. Cloudflare R2 Storage allows developers to store large amounts of unstructured data without the costly egress bandwidth fees associated with typical cloud storage services. This bucket does not currently send CORS headers, so use THBWiki for independent tempo/pitch."
   },
   {
     key: "THBWiki",
@@ -51,7 +51,11 @@ const MusicSources: Array<{ key: string; url: string; description: string }> = (
   },
 ]);
 
-const DefaultMusicSource = MusicSources[0];
+// SoundTouch processes the audio through Web Audio, which requires CORS-enabled media.
+// THBWiki serves `Access-Control-Allow-Origin: *`; the other mirrors do not, so they remain
+// selectable but cannot be used for independent tempo/pitch.
+const DefaultMusicSource =
+  MusicSources.find((source) => source.key === "THBWiki") ?? MusicSources[0];
 
 const CustomColors = {
   opponentColor: "#ff9f9fff",

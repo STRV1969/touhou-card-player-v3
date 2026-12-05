@@ -5,7 +5,7 @@ import {
   AddRounded, Casino, ClassRounded, ClearRounded, EastRounded, FilterList,
   PauseRounded, Pending, PlayArrowRounded, RemoveRounded, ShuffleRounded,
   SkipNextRounded, SmartToyRounded, StarRounded, StopRounded, WestRounded,
-  GroupsRounded, PersonOffRounded,
+  GroupsRounded, PersonOffRounded, LanRounded,
   VolumeDownRounded as VolumeDown, VolumeUpRounded as VolumeUp,
 } from "@mui/icons-material";
 import { GameButton } from "../GameTabControls";
@@ -77,6 +77,7 @@ export type StartButtonModel = {
 export type OpponentButtonModel = {
   text: string;
   matchType: MatchType;
+  isLan: boolean;
   isServerClientObserver: boolean;
   onClick: () => void;
 };
@@ -197,9 +198,10 @@ export function DeckColumnControls({
         sx={absoluteAt(x, positions.switchOpponent)}
         onClick={opponentButton.onClick}
       >
-        {opponentButton.matchType === MatchType.None && <PersonOffRounded />}
-        {opponentButton.matchType === MatchType.CPU && <SmartToyRounded />}
-        {opponentButton.isServerClientObserver && <GroupsRounded />}
+        {opponentButton.isLan && <LanRounded />}
+        {!opponentButton.isLan && opponentButton.matchType === MatchType.None && <PersonOffRounded />}
+        {!opponentButton.isLan && opponentButton.matchType === MatchType.CPU && <SmartToyRounded />}
+        {!opponentButton.isLan && opponentButton.isServerClientObserver && <GroupsRounded />}
       </GameButton>
 
       <GameButton

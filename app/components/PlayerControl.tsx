@@ -13,6 +13,7 @@ import { cheatSanitize } from "../types/Cheat";
 import { formatClock } from "../lib/format";
 import { useAudioClock } from "../lib/useAudioClock";
 import { playbackToggleAction } from "../lib/playbackActions";
+import AudioTuningControls from "./AudioTuningControls";
 
 export interface PlayerControlProps {
   showSlider?: boolean;
@@ -23,8 +24,14 @@ export interface PlayerControlProps {
   duration: number;
   playbackState: PlaybackState;
   volume: number;
+  tempo: number;
+  pitchSemitones: number;
+  audioEngineError?: string;
   setPlaybackTime?: (time: number) => void;
   setVolume: (volume: number) => void;
+  onTempoChange: (tempo: number) => void;
+  onPitchChange: (semitones: number) => void;
+  onResetTuning: () => void;
   onNextMusic: () => void;
   onPreviousMusic: () => void;
   onPlay(): void;
@@ -63,6 +70,8 @@ export default function PlayerControl({
   onNextMusic, onPreviousMusic, onPlay, onPause,
   setPlaybackTime,
   volume, setVolume,
+  tempo, pitchSemitones, audioEngineError,
+  onTempoChange, onPitchChange, onResetTuning,
 }: PlayerControlProps) {
   // The position ticks several times a second, so it is subscribed to here instead of being
   // kept in a store that every mounted tab would re-render for.
@@ -117,6 +126,14 @@ export default function PlayerControl({
       />
       <VolumeUp></VolumeUp>
     </Stack>
+    <AudioTuningControls
+      tempo={tempo}
+      pitchSemitones={pitchSemitones}
+      errorMessage={audioEngineError}
+      onTempoChange={onTempoChange}
+      onPitchChange={onPitchChange}
+      onReset={onResetTuning}
+    />
     {buttons}
   </Stack>;
 }

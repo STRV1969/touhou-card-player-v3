@@ -15,8 +15,12 @@ export interface ConnectionPanelProps {
   myName: string;
   onMyNameChange: (name: string) => void;
   isServer: boolean;
+  /** The server is hosting through the LAN PeerServer rather than the public PeerJS cloud. */
+  isLan: boolean;
   /** The server's own peer id, or null while it is still being generated. */
   sharedCode: string | null;
+  /** Last signaling error, shown while a server is still waiting for its peer id. */
+  error: string;
   joinCode: string;
   onJoinCodeChange: (code: string) => void;
   onConnect: () => void;
@@ -29,7 +33,7 @@ export interface ConnectionPanelProps {
 }
 
 export function ConnectionPanel({
-  layout, shown, myName, onMyNameChange, isServer, sharedCode, joinCode,
+  layout, shown, myName, onMyNameChange, isServer, isLan, sharedCode, error, joinCode,
   onJoinCodeChange, onConnect, isClient, onToggleClientObserver,
   onRegenerateCode, onCopyCode, onCopyClientJoinUrl, onCopyObserverJoinUrl,
 }: ConnectionPanelProps) {
@@ -96,7 +100,9 @@ export function ConnectionPanel({
           }}
         >
           {isServer
-            ? GetLocalizedString(Localization.GameConnectShareCodeInstruction)
+            ? GetLocalizedString(isLan
+              ? Localization.GameConnectLANShareCodeInstruction
+              : Localization.GameConnectShareCodeInstruction)
             : GetLocalizedString(Localization.GameConnectEnterCodeInstruction)}
         </Typography>
         <TextField
@@ -109,6 +115,20 @@ export function ConnectionPanel({
             : joinCode}
           onChange={(event) => { onJoinCodeChange(event.target.value); }}
         />
+        {isServer && codeIsGenerating && error && (
+          <Typography
+            variant="body2"
+            color="error"
+            sx={{
+              fontFamily: NoFontFamily,
+              textAlign: "center",
+              width: "100%",
+              px: "4px",
+            }}
+          >
+            {GetLocalizedString(Localization.GameConnectionIdGenerationFailed)}
+          </Typography>
+        )}
         {!isServer && (
           <Stack direction="row" spacing={1}>
             <Button
