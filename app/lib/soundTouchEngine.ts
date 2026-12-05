@@ -1,5 +1,24 @@
 import type { SoundTouchNode as SoundTouchNodeInstance } from "@soundtouchjs/audio-worklet";
 import { pitchSemitonesToRatio } from "./audioTuning";
+import {
+  clampSineAmplitude,
+  clampSineFrequency,
+  clampSineVoices,
+  DefaultSineAmplitude,
+  DefaultSineFrequency,
+  DefaultSineVoices,
+  effectiveSineDepth,
+  effectiveSineVoices,
+} from "./sine";
+import type { SineSetting } from "./sine";
+import {
+  clampWobbleParam,
+  effectiveWobbleSemitones,
+  effectiveWobbleSpeedRange,
+  wobblePitchAmplitude,
+  wobbleSpeedFactor,
+} from "./wobble";
+import type { WobbleState } from "./wobble";
 
 /**
  * The SoundTouch side of the audio graph.
@@ -13,7 +32,17 @@ import { pitchSemitonesToRatio } from "./audioTuning";
  *   stNode.pitch               = 2^(semitones / 12) (independent key control)
  *
  * Every control is an AudioParam or a media property that can change while audio is playing.
+ * One optional pair of timbre stages follows the worklet, both filters rather than added tones,
+ * switched together by the single Sine option:
+ *
+ *   media -> SoundTouch -> spectrum sine -> sine timbre -> music gain -> analyser -> destination
+ *
+ * - spectrum sine multiplies the spectrum by a sine wave over frequency (a notch comb);
+ * - sine timbre re-synthesises the track from its strongest spectral peaks as pure sinusoids.
  */
+
+const SpectrumSineProcessorName = "spectrum-sine";
+const SineTimbreProcessorName = "sine-timbre";
 
 export type AudioEngineStatus = "idle" | "loading" | "ready" | "error" | "unsupported";
 
@@ -29,6 +58,18 @@ export type SoundTouchDebugSnapshot = {
   processorUrl: string;
   outputLevel: number;
   dominantFrequency: number;
+  sineAvailable: boolean;
+  sineEnabled: boolean;
+  sineSpectrum: boolean;
+  sineTimbre: boolean;
+  sineFrequency: number;
+  sineDepth: number;
+  sineVoices: number;
+  wobbleEnabled: boolean;
+  wobbleSpeed: number;
+  wobbleSpeedPeriod: number;
+  wobblePitch: number;
+  wobblePitchPeriod: number;
 };
 
 export type SoundTouchEngine = {
@@ -39,6 +80,10 @@ export type SoundTouchEngine = {
   setTempo: (tempo: number) => void;
   setPitchSemitones: (semitones: number) => void;
   setVolume: (volume: number) => void;
+  /** Drives both sine stages (spectral comb and sine-timbre resynthesis) from one setting. */
+  setSine: (setting: SineSetting) => void;
+  /** Periodic sine swing of the output level and of the key. */
+  setWobble: (state: WobbleState) => void;
   debugSnapshot: () => SoundTouchDebugSnapshot;
   dispose: () => Promise<void>;
 };
@@ -48,7 +93,13 @@ export type CreateSoundTouchEngineOptions = {
   tempo: number;
   pitchSemitones: number;
   volume: number;
+  /** Initial sine settings; both stages start bypassed unless this says otherwise. */
+  sine?: SineSetting;
+  /** Initial wobble; it starts stationary unless this says otherwise. */
+  wobble?: WobbleState;
   processorUrl?: string;
+  spectrumProcessorUrl?: string;
+  sineTimbreProcessorUrl?: string;
 };
 
 export class AudioWorkletUnavailableError extends Error {
@@ -104,13 +155,31 @@ function browserPreservesPitch(audio: HTMLAudioElement): boolean | null {
 }
 
 /**
- * Builds the graph `media element -> SoundTouchNode -> gain -> destination`.
- * Must be called from a user gesture the first time, because the AudioContext starts suspended.
+ * Builds the graph `media element -> SoundTouchNode -> spectrum sine -> sine timbre -> gain ->
+ * destination`. Must be called from a user gesture the first time, because the AudioContext
+ * starts suspended.
  */
 export async function createSoundTouchEngine(
   options: CreateSoundTouchEngineOptions,
 ): Promise<SoundTouchEngine> {
   const { audio, tempo, pitchSemitones, volume } = options;
+  const initialSine: SineSetting = options.sine ?? {
+    enabled: false,
+    spectrum: true,
+    timbre: true,
+    frequency: DefaultSineFrequency,
+    amplitude: DefaultSineAmplitude,
+    voices: DefaultSineVoices,
+  };
+  const initialWobble: WobbleState = options.wobble ?? {
+    enabled: false,
+    speedEnabled: true,
+    speedPeriod: 2,
+    speedRange: 0.15,
+    pitchEnabled: true,
+    pitchPeriod: 2,
+    pitchSemitones: 1,
+  };
   const ContextConstructor = audioContextConstructor();
   if (!ContextConstructor) {
     throw new AudioWorkletUnavailableError("Web Audio is not available in this browser.");
@@ -124,29 +193,95 @@ export async function createSoundTouchEngine(
   const context = new ContextConstructor({ latencyHint: "playback" });
   // Stay inside the user gesture for the initial resume; registration can finish afterwards.
   const initialResume = context.resume().catch(() => undefined);
+  // Relative to the document so the worklets also load under a deployment base path
+  // (e.g. GitHub Pages project sites served from /<repo>/).
   const processorUrl = new URL(
-    // Relative to the document so it also works under a deployment base path (GitHub Pages).
     options.processorUrl ?? "./soundtouch-processor.js", window.location.href,
+  ).href;
+  const spectrumProcessorUrl = new URL(
+    options.spectrumProcessorUrl ?? "./spectrum-sine-processor.js", window.location.href,
+  ).href;
+  const sineTimbreProcessorUrl = new URL(
+    options.sineTimbreProcessorUrl ?? "./sine-timbre-processor.js", window.location.href,
   ).href;
 
   let stNode: SoundTouchNodeInstance | null = null;
   let gainNode: GainNode | null = null;
   let analyserNode: AnalyserNode | null = null;
   let sourceNode: MediaElementAudioSourceNode | null = null;
+  let spectrumNode: AudioWorkletNode | null = null;
+  let timbreNode: AudioWorkletNode | null = null;
+  let pitchLfoNode: OscillatorNode | null = null;
+  let pitchLfoGainNode: GainNode | null = null;
 
   try {
     const { SoundTouchNode } = await import("@soundtouchjs/audio-worklet");
     await SoundTouchNode.register(context, processorUrl);
 
     stNode = new SoundTouchNode({ context, outputChannelCount: 2 });
+    stNode.onprocessorerror = () => console.error("[audio] SoundTouch processor crashed");
     gainNode = context.createGain();
     analyserNode = context.createAnalyser();
     analyserNode.fftSize = 8192;
     analyserNode.smoothingTimeConstant = 0.15;
     sourceNode = context.createMediaElementSource(audio);
 
-    sourceNode.connect(stNode);
-    stNode.connect(gainNode);
+    // The pitch wobble is an oscillator on the pitch ratio; the speed wobble is a timer in the
+    // engine (playbackRate is not an AudioParam). Both start stationary.
+    pitchLfoNode = context.createOscillator();
+    pitchLfoNode.type = "sine";
+    pitchLfoNode.frequency.value = 1 / clampWobbleParam("period", initialWobble.pitchPeriod);
+    pitchLfoGainNode = context.createGain();
+    pitchLfoGainNode.gain.value = 0;
+    pitchLfoNode.connect(pitchLfoGainNode);
+    pitchLfoGainNode.connect(stNode.pitch);
+    pitchLfoNode.start();
+
+    // Both timbre stages are optional: a module that fails to load must not silence playback.
+    try {
+      await context.audioWorklet.addModule(spectrumProcessorUrl);
+      spectrumNode = new AudioWorkletNode(context, SpectrumSineProcessorName, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        channelCount: 2,
+        channelCountMode: "explicit",
+      });
+      spectrumNode.parameters.get("depth")?.setValueAtTime(0, context.currentTime);
+      spectrumNode.parameters.get("spacing")
+        ?.setValueAtTime(clampSineFrequency(initialSine.frequency), context.currentTime);
+      spectrumNode.onprocessorerror = () => console.error("[audio] Spectrum sine crashed");
+    } catch (error) {
+      spectrumNode = null;
+      console.error("[audio] Spectrum sine shaper unavailable:", error);
+    }
+
+    try {
+      await context.audioWorklet.addModule(sineTimbreProcessorUrl);
+      timbreNode = new AudioWorkletNode(context, SineTimbreProcessorName, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        channelCount: 2,
+        channelCountMode: "explicit",
+      });
+      timbreNode.parameters.get("voices")?.setValueAtTime(0, context.currentTime);
+      timbreNode.onprocessorerror = () => console.error("[audio] Sine timbre crashed");
+    } catch (error) {
+      timbreNode = null;
+      console.error("[audio] Sine timbre unavailable:", error);
+    }
+
+    // Build the chain from whatever stages exist: media -> SoundTouch -> [shaper] -> [timbre]
+    // -> gain -> analyser -> destination. The media source must start the chain, otherwise the
+    // element is never pulled and playback sits at 0:00 in silence.
+    let previous: AudioNode = sourceNode;
+    for (const stage of [stNode, spectrumNode, timbreNode]) {
+      if (!stage) { continue; }
+      previous.connect(stage);
+      previous = stage;
+    }
+    previous.connect(gainNode);
     gainNode.connect(analyserNode);
     analyserNode.connect(context.destination);
 
@@ -163,7 +298,12 @@ export async function createSoundTouchEngine(
   } catch (error) {
     try { sourceNode?.disconnect(); } catch { /* noop */ }
     try { stNode?.disconnect(); } catch { /* noop */ }
+    try { spectrumNode?.disconnect(); } catch { /* noop */ }
+    try { timbreNode?.disconnect(); } catch { /* noop */ }
     try { gainNode?.disconnect(); } catch { /* noop */ }
+    try { pitchLfoNode?.stop(); } catch { /* noop */ }
+    try { pitchLfoNode?.disconnect(); } catch { /* noop */ }
+    try { pitchLfoGainNode?.disconnect(); } catch { /* noop */ }
     try { analyserNode?.disconnect(); } catch { /* noop */ }
     try { await context.close(); } catch { /* noop */ }
     throw error;
@@ -175,9 +315,94 @@ export async function createSoundTouchEngine(
   }
 
   const soundTouch = stNode;
+  const shaper = spectrumNode;
+  const timbre = timbreNode;
   let currentTempo = tempo;
   let currentPitchSemitones = pitchSemitones;
+  let currentSine: SineSetting = {
+    enabled: initialSine.enabled,
+    spectrum: initialSine.spectrum !== false,
+    timbre: initialSine.timbre !== false,
+    frequency: clampSineFrequency(initialSine.frequency),
+    amplitude: clampSineAmplitude(initialSine.amplitude),
+    voices: clampSineVoices(initialSine.voices),
+  };
+  let currentWobble: WobbleState = {
+    enabled: initialWobble.enabled,
+    speedEnabled: initialWobble.speedEnabled !== false,
+    speedPeriod: clampWobbleParam("period", initialWobble.speedPeriod),
+    speedRange: clampWobbleParam("speedRange", initialWobble.speedRange),
+    pitchEnabled: initialWobble.pitchEnabled !== false,
+    pitchPeriod: clampWobbleParam("period", initialWobble.pitchPeriod),
+    pitchSemitones: clampWobbleParam("semitones", initialWobble.pitchSemitones),
+  };
   let disposed = false;
+
+  /**
+   * The speed wobble is a timer, because `playbackRate` is a plain media property: every tick
+   * advances the sine phase and writes `tempo * (1 + range * sin)`. SoundTouch's `playbackRate`
+   * follows the same value, so the processor compensates the pitch and only the speed moves.
+   */
+  let speedTimer: ReturnType<typeof setInterval> | null = null;
+  let speedPhase = 0;
+  let lastSpeedTick = 0;
+  let currentSpeedFactor = 1;
+
+  const applyPlaybackRate = () => {
+    const rate = currentTempo * currentSpeedFactor;
+    audio.playbackRate = rate;
+    // Must be the same value at the same moment as the element's rate, otherwise the processor
+    // compensates the wrong resampling and the wobble turns into a pitch wobble.
+    soundTouch.playbackRate.value = rate;
+  };
+
+  const tickSpeed = () => {
+    if (disposed) { return; }
+    const now = performance.now();
+    const deltaSeconds = Math.min(0.25, Math.max(0, (now - lastSpeedTick) / 1000));
+    lastSpeedTick = now;
+    speedPhase += deltaSeconds / clampWobbleParam("period", currentWobble.speedPeriod);
+    speedPhase -= Math.floor(speedPhase);
+    currentSpeedFactor = wobbleSpeedFactor(
+      effectiveWobbleSpeedRange(currentWobble), speedPhase,
+    );
+    applyPlaybackRate();
+  };
+
+  const stopSpeedTimer = () => {
+    if (speedTimer === null) { return; }
+    clearInterval(speedTimer);
+    speedTimer = null;
+  };
+
+  /**
+   * Pushes the wobble settings onto its two drivers. The speed stage runs (or stops) the timer;
+   * the pitch stage scales the oscillator's deviation around the manually set key.
+   */
+  const applyWobble = () => {
+    if (disposed) { return; }
+    const range = effectiveWobbleSpeedRange(currentWobble);
+    if (range > 0) {
+      if (speedTimer === null) {
+        speedPhase = 0;
+        currentSpeedFactor = 1;
+        lastSpeedTick = performance.now();
+        speedTimer = setInterval(tickSpeed, 20);
+      }
+    } else if (speedTimer !== null) {
+      stopSpeedTimer();
+      currentSpeedFactor = 1;
+      applyPlaybackRate();
+    }
+
+    const now = context.currentTime;
+    const semitones = effectiveWobbleSemitones(currentWobble);
+    pitchLfoGainNode?.gain.setTargetAtTime(
+      wobblePitchAmplitude(pitchSemitonesToRatio(currentPitchSemitones), semitones), now, 0.02,
+    );
+    pitchLfoNode?.frequency
+      .setTargetAtTime(1 / clampWobbleParam("period", currentWobble.pitchPeriod), now, 0.02);
+  };
 
   const engine: SoundTouchEngine = {
     context,
@@ -192,19 +417,54 @@ export async function createSoundTouchEngine(
       if (disposed) { return; }
       currentTempo = nextTempo;
       // `load()` resets playbackRate to defaultPlaybackRate, so keep both in sync when a
-      // new track is selected while the current tempo is not 1x.
+      // new track is selected while the current tempo is not 1x. A running speed wobble
+      // multiplies this base on its next tick.
       audio.defaultPlaybackRate = nextTempo;
-      audio.playbackRate = nextTempo;
-      soundTouch.playbackRate.value = nextTempo;
+      applyPlaybackRate();
     },
     setPitchSemitones(nextSemitones) {
       if (disposed) { return; }
       currentPitchSemitones = nextSemitones;
       soundTouch.pitch.value = pitchSemitonesToRatio(nextSemitones);
+      // The pitch LFO's deviation is relative to the key, so it follows a manual change.
+      applyWobble();
     },
     setVolume(nextVolume) {
       if (disposed || !gainNode) { return; }
       gainNode.gain.value = nextVolume;
+    },
+    setSine(setting) {
+      if (disposed) { return; }
+      currentSine = {
+        enabled: setting.enabled,
+        spectrum: setting.spectrum !== false,
+        timbre: setting.timbre !== false,
+        frequency: clampSineFrequency(setting.frequency),
+        amplitude: clampSineAmplitude(setting.amplitude),
+        voices: clampSineVoices(setting.voices),
+      };
+      const now = context.currentTime;
+      // Ramp every AudioParam: a jump on the comb spacing or a voice step clicks.
+      shaper?.parameters.get("depth")
+        ?.setTargetAtTime(effectiveSineDepth(currentSine), now, 0.03);
+      shaper?.parameters.get("spacing")
+        ?.setTargetAtTime(currentSine.frequency, now, 0.03);
+      // The worklet rounds, so the ramp walks through the integer voice counts one by one.
+      timbre?.parameters.get("voices")
+        ?.setTargetAtTime(effectiveSineVoices(currentSine), now, 0.05);
+    },
+    setWobble(state) {
+      if (disposed) { return; }
+      currentWobble = {
+        enabled: state.enabled,
+        speedEnabled: state.speedEnabled !== false,
+        speedPeriod: clampWobbleParam("period", state.speedPeriod),
+        speedRange: clampWobbleParam("speedRange", state.speedRange),
+        pitchEnabled: state.pitchEnabled !== false,
+        pitchPeriod: clampWobbleParam("period", state.pitchPeriod),
+        pitchSemitones: clampWobbleParam("semitones", state.pitchSemitones),
+      };
+      applyWobble();
     },
     debugSnapshot() {
       let outputLevel = 0;
@@ -237,18 +497,39 @@ export async function createSoundTouchEngine(
         processorUrl,
         outputLevel,
         dominantFrequency,
+        sineAvailable: shaper !== null && timbre !== null,
+        sineEnabled: currentSine.enabled,
+        sineSpectrum: currentSine.spectrum,
+        sineTimbre: currentSine.timbre,
+        sineFrequency: currentSine.frequency,
+        sineDepth: shaper ? (shaper.parameters.get("depth")?.value ?? 0) : 0,
+        sineVoices: timbre
+          ? Math.round(timbre.parameters.get("voices")?.value ?? 0)
+          : 0,
+        wobbleEnabled: currentWobble.enabled,
+        wobbleSpeed: effectiveWobbleSpeedRange(currentWobble),
+        wobbleSpeedPeriod: currentWobble.speedPeriod,
+        wobblePitch: effectiveWobbleSemitones(currentWobble),
+        wobblePitchPeriod: currentWobble.pitchPeriod,
       };
     },
     async dispose() {
       if (disposed) { return; }
       disposed = true;
+      stopSpeedTimer();
       try { sourceNode?.disconnect(); } catch { /* noop */ }
       try { soundTouch.disconnect(); } catch { /* noop */ }
+      try { shaper?.disconnect(); } catch { /* noop */ }
+      try { timbre?.disconnect(); } catch { /* noop */ }
       try { gainNode?.disconnect(); } catch { /* noop */ }
+      try { pitchLfoNode?.stop(); } catch { /* noop */ }
+      try { pitchLfoNode?.disconnect(); } catch { /* noop */ }
+      try { pitchLfoGainNode?.disconnect(); } catch { /* noop */ }
       try { analyserNode?.disconnect(); } catch { /* noop */ }
       try { await context.close(); } catch { /* noop */ }
     },
   };
 
+  applyWobble();
   return engine;
 }

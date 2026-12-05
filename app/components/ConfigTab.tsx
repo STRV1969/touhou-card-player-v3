@@ -1,6 +1,6 @@
-import { Box, Button, Collapse, Divider, FormControl, Grid, IconButton, MenuItem, Paper, Select, Stack, TextField, Typography } from "@mui/material";
-import { AddRounded, RemoveRounded, Shuffle } from "@mui/icons-material";
-import { CharacterId, GlobalData, MusicSelectionMap } from "../types/Configs";
+import { Box, Button, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, Grid, IconButton, MenuItem, Paper, Select, Stack, Switch, TextField, Typography } from "@mui/material";
+import { AddRounded, FolderOpenRounded, RemoveRounded, Shuffle } from "@mui/icons-material";
+import { CharacterId, GlobalData, MusicSelectionMap, MusicUniqueId } from "../types/Configs";
 import { useEffect, useMemo, useState } from "react";
 import { CardCollections, DefaultMusicSource, MusicSources } from "../types/Consts";
 import { CharacterCard } from "./CharacterCard";
@@ -17,6 +17,7 @@ import Link from "next/link";
 import { cheatSanitize, isCheat } from "../types/Cheat";
 import { loadMusicSourceKey, saveMusicSourceKey } from "../lib/persistence";
 import { parseMusicInfo } from "../lib/music";
+import { musicIdFor } from "../lib/music";
 
 interface ConfigDrawerProps {
   title: string;
@@ -91,6 +92,14 @@ export interface ConfigTabProps {
   setPlayingOrder: (order: Array<CharacterId>) => void,
   setCurrentCharacterId: (charId: CharacterId) => void,
 
+  /** Whether the Reverse switch re-prepares the current track instead of the next one. */
+  reverseImmediate: boolean,
+  setReverseImmediate: (immediate: boolean) => void,
+
+  /** Per-song local audio addresses, keyed by music id. */
+  localSources: Map<MusicUniqueId, string>,
+  setLocalSource: (musicId: MusicUniqueId, address: string | null) => void,
+
 }
 
 export default function ConfigTab(props: ConfigTabProps) {
@@ -98,6 +107,36 @@ export default function ConfigTab(props: ConfigTabProps) {
   const [focusedPreset, setFocusedPreset] = useState<string | null>(null);
   const [searchText, setSearchText] = useState<string>("");
   const [randomSeed, setRandomSeed] = useState<number>(1);
+  // The song whose local source is being edited, and the address being typed.
+  const [localSourceChar, setLocalSourceChar] = useState<CharacterId | null>(null);
+  const [localSourceDraft, setLocalSourceDraft] = useState<string>("");
+
+  const musicIdOf = (characterId: CharacterId): MusicUniqueId | null =>
+    musicIdFor(props.data, props.musicSelection, characterId);
+
+  const hasLocalSource = (characterId: CharacterId): boolean => {
+    const musicId = musicIdOf(characterId);
+    return musicId !== null && props.localSources.has(musicId);
+  };
+
+  const openLocalSource = (characterId: CharacterId) => {
+    const musicId = musicIdOf(characterId);
+    setLocalSourceChar(characterId);
+    setLocalSourceDraft(musicId === null ? "" : (props.localSources.get(musicId) ?? ""));
+  };
+
+  const localSourceMusicId = localSourceChar === null ? null : musicIdOf(localSourceChar);
+  const localSourceCloudUrl = localSourceMusicId === null
+    ? ""
+    : (props.data.sources.get(localSourceMusicId) ?? "");
+
+  const saveLocalSource = (address: string | null) => {
+    if (localSourceMusicId !== null) {
+      props.setLocalSource(localSourceMusicId, address);
+    }
+    setLocalSourceChar(null);
+    setLocalSourceDraft("");
+  };
 
   // Every preset the drawer can apply: the all-enabled default, the saved ones, and one
   // "disable everything tagged X" entry per tag.
@@ -500,10 +539,10 @@ export default function ConfigTab(props: ConfigTabProps) {
               const selectedMusicId = props.musicSelection.get(charId) ?? 0;
               return (
                 <Stack direction="row" spacing={1} key={charId} alignItems="center" justifyContent="space-between">
-                  <Typography variant="body2" width="30%" noWrap textAlign="right">
+                  <Typography variant="body2" width="26%" noWrap textAlign="right">
                     {charId}
                   </Typography>
-                  <FormControl size="small" sx={{width: "70%"}}>
+                  <FormControl size="small" sx={{flex: 1}}>
                     <Select
                       size="small"
                       value={selectedMusicId}
@@ -531,6 +570,17 @@ export default function ConfigTab(props: ConfigTabProps) {
                       })}
                     </Select>
                   </FormControl>
+                  <IconButton
+                    size="small"
+                    color={hasLocalSource(charId) ? "success" : "default"}
+                    title={GetLocalizedString(Localization.ConfigTabLocalSource)}
+                    aria-label={GetLocalizedString(Localization.ConfigTabLocalSource)}
+                    disabled={props.musicSelection.get(charId) === -1}
+                    onClick={() => { openLocalSource(charId); }}
+                    data-testid={`local-source-${charId}`}
+                  >
+                    <FolderOpenRounded fontSize="small" />
+                  </IconButton>
                 </Stack>
               );
             })}
@@ -541,7 +591,98 @@ export default function ConfigTab(props: ConfigTabProps) {
             )}
           </Stack>
         </ConfigDrawer>
+        <ConfigDrawer title={GetLocalizedString(Localization.ConfigTabPlayback)}>
+          <Stack direction="column" spacing={0.5} paddingY={0.5}>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={props.reverseImmediate}
+                  onChange={(event) => { props.setReverseImmediate(event.target.checked); }}
+                  slotProps={{ input: { "aria-label": GetLocalizedString(Localization.ConfigTabReverseImmediate) } }}
+                  data-testid="reverse-immediate-switch"
+                />
+              }
+              label={
+                <Typography variant="body2" fontFamily={NoFontFamily}>
+                  {GetLocalizedString(Localization.ConfigTabReverseImmediate)}
+                </Typography>
+              }
+            />
+            <Typography variant="caption" color="textSecondary" fontFamily={NoFontFamily}>
+              {GetLocalizedString(Localization.ConfigTabReverseImmediateHint)}
+            </Typography>
+          </Stack>
+        </ConfigDrawer>
       </Stack>
+      <Dialog
+        open={localSourceChar !== null}
+        onClose={() => { setLocalSourceChar(null); setLocalSourceDraft(""); }}
+        fullWidth
+        maxWidth="sm"
+        data-testid="local-source-dialog"
+      >
+        <DialogTitle sx={{ fontFamily: NoFontFamily }}>
+          {GetLocalizedString(Localization.ConfigTabLocalSource)}
+        </DialogTitle>
+        <DialogContent>
+          <Stack direction="column" spacing={1} paddingTop={0.5}>
+            <Typography variant="body2" fontFamily={NoFontFamily}>
+              {localSourceChar}
+              {localSourceMusicId !== null
+                ? ` — ${parseMusicInfo(localSourceMusicId).title}`
+                : ` — ${GetLocalizedString(Localization.ConfigTabLocalSourceNoTrack)}`}
+            </Typography>
+            <Typography
+              variant="caption"
+              color="textSecondary"
+              fontFamily={NoFontFamily}
+              sx={{ wordBreak: "break-all" }}
+            >
+              {GetLocalizedString(Localization.ConfigTabLocalSourceCloud)}: {localSourceCloudUrl || "—"}
+            </Typography>
+            <TextField
+              fullWidth
+              size="small"
+              variant="filled"
+              autoFocus
+              label={GetLocalizedString(Localization.ConfigTabLocalSourceAddress)}
+              placeholder="./local/track.mp3"
+              value={localSourceDraft}
+              onChange={(event) => { setLocalSourceDraft(event.target.value); }}
+              slotProps={{ input: { style: { fontFamily: NoFontFamily } } }}
+              data-testid="local-source-address"
+            />
+            <Typography variant="caption" color="textSecondary" fontFamily={NoFontFamily}>
+              {GetLocalizedString(Localization.ConfigTabLocalSourceHint)}
+            </Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => { saveLocalSource(null); }}
+            disabled={localSourceMusicId === null}
+            sx={{ fontFamily: NoFontFamily }}
+            data-testid="local-source-cloud"
+          >
+            {GetLocalizedString(Localization.ConfigTabLocalSourceUseCloud)}
+          </Button>
+          <Button
+            onClick={() => { setLocalSourceChar(null); setLocalSourceDraft(""); }}
+            sx={{ fontFamily: NoFontFamily }}
+          >
+            {GetLocalizedString(Localization.ConfigTabCancel)}
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => { saveLocalSource(localSourceDraft); }}
+            disabled={localSourceMusicId === null}
+            sx={{ fontFamily: NoFontFamily }}
+            data-testid="local-source-save"
+          >
+            {GetLocalizedString(Localization.ConfigTabApply)}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

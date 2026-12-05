@@ -100,15 +100,63 @@ The generated certificate and private key are ignored by git; do not commit them
 ### Independent speed / pitch
 The Player and List tabs have two separate sliders:
 
-- **Tempo** changes the media element's `playbackRate` (the tempo transport).
-- **Pitch** changes `stNode.pitch.value` in semitones.
+- **Tempo** changes the media element's `playbackRate` (the tempo transport), on a fine 0.01x grid.
+- **Pitch** changes `stNode.pitch.value` in semitones, on a fine 0.1 semitone grid.
+
+Each readout is also an input: click it, type a value and press Enter (or leave the field). A
+number outside the supported range is replaced by the nearest allowed value; anything that is not
+a number leaves the current value untouched, and Escape cancels the edit. Both bounds are snapped
+to the same grid the slider uses, so a typed and a dragged value are stored identically.
 
 Native Web Audio `playbackRate` / `detune` are not used for pitch shifting: they are varispeed.
-The soundtrack runs through `media element -> SoundTouchNode -> GainNode -> destination`; the
-SoundTouch AudioWorklet receives the same rate as the source and removes the pitch change that
-resampling introduced. Changing either slider while audio is playing is therefore independent and
-live. The implementation lives in `app/lib/soundTouchEngine.ts`, with the controls in
-`app/components/AudioTuningControls.tsx`.
+The soundtrack runs through `media element -> SoundTouchNode -> GainNode -> AnalyserNode ->
+destination`; the SoundTouch AudioWorklet receives the same rate as the source and removes the
+pitch change that resampling introduced. Changing either slider while audio is playing is
+therefore independent and live. The implementation lives in `app/lib/soundTouchEngine.ts`, with
+the controls in `app/components/AudioTuningControls.tsx`.
+
+The optional **Sine Wave** toggle opens a panel with two stages, both between the SoundTouch
+worklet and the volume gain, and both filters rather than added tones. Each stage has its own
+switch inside the panel, so either can be used alone:
+
+- **Spectrum comb** — multiplies the signal's spectrum by a sine wave over frequency.
+  **Frequency** is the comb spacing — one notch every N Hz — and **Amplitude** is how deep the
+  notches cut; the multiplier stays inside 0..1, so shaping never boosts. DSP:
+  `public/spectrum-sine-processor.js`, an STFT with Hann analysis/synthesis windows at 50 %
+  overlap.
+- **Sine timbre** — rebuilds the track as pure sine waves. Every STFT frame is reduced to its
+  strongest spectral peaks (found by parabolic interpolation of the magnitude spectrum) and
+  those partials — up to **Sinusoids** of them — are re-rendered as oscillators and
+  overlap-added. The melody, harmony and rhythm survive; the original instruments' timbre does
+  not, because everything that was not picked as a peak is gone. Fewer sinusoids sound more like
+  a pure tone, more keep more of the original. DSP: `public/sine-timbre-processor.js`.
+
+A stage that is switched off makes its worklet a bit-exact passthrough with no latency; with both
+off the graph is untouched. A running STFT adds 1024 samples (~21 ms at 48 kHz). All settings are
+stored in localStorage under one key.
+
+The optional **Wobble** toggle adds two slow sine LFOs, each with its own switch: one swings the
+**playback speed** (period and range — the rate follows `tempo * (1 ± range)`, and SoundTouch's
+`playbackRate` is moved in the same tick so the key stays put), the other swings
+`stNode.pitch` (period and range in semitones, around the manually set key). Each of those four
+numbers can be fixed or **drawn randomly per track**: press the shuffle button on a value and it
+picks a fresh value at the start of every song from its own min–max interval (editable fields
+next to the slider). Periods run from 0.2 s to 10 s, so speed and key can drift at different rates,
+and either stage can run alone. The speed stage is driven by a 50 Hz timer because
+`playbackRate` is not an AudioParam; the pitch stage is an `OscillatorNode` into the pitch
+AudioParam. A very fast speed swing outruns the processor's stretch compensation, which leaves a
+little tape-like pitch warble — slow swings stay pitch-stable. Settings are stored in
+localStorage.
+
+The **Reverse** toggle plays tracks backwards. By default it takes effect from the next track on,
+in both directions: flipping the switch never restarts what is already playing. The Config tab's
+**Playback** drawer has "Reverse takes effect immediately", which instead re-prepares the current
+track on the spot and keeps the place — reversal mirrors a track, so the new position is
+`duration - currentTime`. A media element cannot play backwards, so the track is fetched, decoded,
+its samples flipped and re-encoded as a WAV blob (`app/lib/reverseAudio.ts`), which the same
+`<audio>` element then plays — so the tempo, pitch, sine and wobble stages keep working unchanged.
+A reversed track costs one decode and one encode (a few hundred milliseconds) before it starts,
+and a 4-minute stereo track becomes a ~40 MB blob while it is loaded.
 
 A self-contained local demo with a 440 Hz test tone is available at
 [http://localhost:3000/audio-lab](http://localhost:3000/audio-lab). It shows the live
@@ -144,8 +192,12 @@ app/
     screenClass.ts         phone vs tablet/desktop classification from the screen size
     useGameData.ts         character + music dataset, the user's selection, dataset actions
     useMusicPlayer.ts      audio engine: playback, transport, countdown bell, tuning
-    soundTouchEngine.ts    SoundTouch AudioWorklet graph + live tempo/pitch AudioParams
+    soundTouchEngine.ts    SoundTouch AudioWorklet graph + live tempo/pitch/sine AudioParams
     audioTuning.ts         tempo/pitch ranges, clamping and semitone -> ratio
+    sine.ts                the Sine option: comb spacing/depth, voice count, transfer curve
+    wobble.ts              the Wobble option: periods and ranges, LFO maths, normalization
+    reverseAudio.ts        reversed playback: sample flip, WAV encode, decode-to-blob
+    localSources.ts        per-song local audio addresses: parsing, resolution, updates
     usePlaybackHotkeys.ts  `[` / `]` / space on the Player and List tabs
     useAudioClock.ts       follows a track's position where it is displayed
     useVersion.ts          the render nudge used by the mutable models
@@ -209,7 +261,10 @@ Four conventions are worth knowing when making changes:
 ## Playing
 - **Play tab**: Queue characters; Click any card in the queue to temporarily disable it without losing your ordering.
 - **List tab**: Rapidly filter and jump between every available character for quick playing.
-- **Tempo / Pitch**: Independently change speed and key from the Player or List tab. Both controls work during playback and are saved locally.
+- **Tempo / Pitch**: Independently change speed and key from the Player or List tab, on fine grids (0.01x / 0.1 st). The value readouts are editable: type a number and press Enter; out-of-range values snap to the nearest allowed one and unparsable text is ignored. Both controls work during playback and are saved locally.
+- **Sine Wave**: One panel for both sine stages — a spectrum comb (spacing + depth) and a sine-timbre resynthesis ("Sinusoids"), each with its own switch. It filters whatever is playing, so it works during a match and respects the volume slider.
+- **Wobble**: Slow sine swings of the playback speed and/or the pitch. Each stage has its own switch, period (0.2–10 s) and range; the speed swing is ±0–50 % of the tempo, the pitch swing ±0–12 semitones around the key you set. Any of those four values can randomise itself per track from an editable min–max interval.
+- **Reverse**: Play the tracks backwards. By default the switch applies from the next track onward; the Config tab's **Playback** drawer can make it take effect immediately on the current track, keeping the mirrored position.
 - **Random Pitch / Random Tempo**: Toggle either option next to Hide Display. A random draw is made independently per option when the next track loads; changing an option never re-tunes the track that is already playing.
 - **Match tab**: The game board. Offered on desktops and tablets; phones have no room for the
   board, so the tab stays hidden there and a PvP join link does not open it.
@@ -222,6 +277,12 @@ Four conventions are worth knowing when making changes:
 - Choose where music loads from.
 - Load predefined music presets choose musics you like.
 - Override the soundtrack for any single character when you need a custom anthem.
+- **Local sources.** Every row of the single-music list has a folder button that opens the local
+  source dialog: type an audio address — a file served by the app (`./local/track.mp3`) or any URL
+  the browser can load — and that song plays from it instead of the cloud. "Use cloud" clears the
+  entry. The override is stored per song (by music id) under the `localSources` key, so it
+  survives reloads and follows the track, not the character; a song without an entry keeps using
+  the selected cloud source.
 
 ## Game Matching
 - **Single practice**: Solo sandbox with instant resets for testing lineups.

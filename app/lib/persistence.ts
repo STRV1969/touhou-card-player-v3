@@ -1,4 +1,4 @@
-import { CharacterId, MusicSelectionMap } from "../types/Configs";
+import { CharacterId, MusicSelectionMap, MusicUniqueId } from "../types/Configs";
 import {
   clampPitchSemitones,
   clampTempo,
@@ -9,6 +9,11 @@ import {
   DefaultCardWidthPercentage, DefaultDeckColumns, DefaultDeckRows,
   MaxDeckColumns, MaxDeckRows,
 } from "./geometry";
+import { normalizeSineSetting } from "./sine";
+import type { SineSetting } from "./sine";
+import { normalizeWobbleSetting } from "./wobble";
+import type { WobbleSetting } from "./wobble";
+import { parseLocalSources, serializeLocalSources } from "./localSources";
 
 /**
  * Every localStorage key the app uses, with the validation that used to be inlined in
@@ -26,6 +31,11 @@ export const StorageKeys = {
   volume: "volume",
   audioTempo: "audioTempo",
   audioPitchSemitones: "audioPitchSemitones",
+  sine: "sine",
+  wobble: "wobble",
+  reverse: "reverse",
+  reverseImmediate: "reverseImmediate",
+  localSources: "localSources",
   gameSetting: "gameSetting",
 } as const;
 
@@ -194,6 +204,51 @@ export function loadAudioPitchSemitones(): number {
 
 export function saveAudioPitchSemitones(semitones: number): void {
   writeItem(StorageKeys.audioPitchSemitones, String(clampPitchSemitones(semitones)));
+}
+
+/** The sine option: one switch for both stages, plus comb spacing, depth and voice count. */
+export function loadSineSetting(): SineSetting {
+  return normalizeSineSetting(readJson<Partial<SineSetting>>(StorageKeys.sine));
+}
+
+export function saveSineSetting(setting: SineSetting): void {
+  writeItem(StorageKeys.sine, JSON.stringify(normalizeSineSetting(setting)));
+}
+
+/** The wobble: one switch for both stages, plus their periods and ranges. */
+export function loadWobbleSetting(): WobbleSetting {
+  return normalizeWobbleSetting(readJson<Partial<WobbleSetting>>(StorageKeys.wobble));
+}
+
+export function saveWobbleSetting(setting: WobbleSetting): void {
+  writeItem(StorageKeys.wobble, JSON.stringify(normalizeWobbleSetting(setting)));
+}
+
+/** Whether the next tracks play backwards. It only changes at a track boundary. */
+export function loadReverse(): boolean {
+  return readItem(StorageKeys.reverse) === "1";
+}
+
+export function saveReverse(reverse: boolean): void {
+  writeItem(StorageKeys.reverse, reverse ? "1" : "0");
+}
+
+/** Whether toggling Reverse re-prepares the current track instead of waiting for the next one. */
+export function loadReverseImmediate(): boolean {
+  return readItem(StorageKeys.reverseImmediate) === "1";
+}
+
+export function saveReverseImmediate(immediate: boolean): void {
+  writeItem(StorageKeys.reverseImmediate, immediate ? "1" : "0");
+}
+
+/** Per-song local audio addresses; a song without an entry plays from the cloud source. */
+export function loadLocalSources(): Map<MusicUniqueId, string> {
+  return parseLocalSources(readJson<Record<string, string>>(StorageKeys.localSources));
+}
+
+export function saveLocalSources(sources: Map<MusicUniqueId, string>): void {
+  writeItem(StorageKeys.localSources, JSON.stringify(serializeLocalSources(sources)));
 }
 
 export type GameSetting = {

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { Box, Button, Slider, Stack, Typography } from "@mui/material";
 import { RestartAltRounded as ResetIcon } from "@mui/icons-material";
@@ -9,11 +9,15 @@ import {
   MaxTempo,
   MinPitchSemitones,
   MinTempo,
+  parsePitchInput,
+  parseTempoInput,
+  PitchStep,
   pitchSemitonesToRatio,
   TempoStep,
 } from "../lib/audioTuning";
 import { GetLocalizedString, Localization } from "../types/Localization";
 import { MonospaceFontFamily, NoFontFamily } from "./Theme";
+import NumberField from "./NumberField";
 
 export type AudioTuningControlsProps = {
   tempo: number;
@@ -24,13 +28,10 @@ export type AudioTuningControlsProps = {
   onReset: () => void;
 };
 
-function valueWidth(): string {
-  return "5.2rem";
-}
-
 /**
  * Two deliberately separate controls: tempo drives the source rate, pitch drives the
- * SoundTouch AudioParam. Neither slider writes the other one's value.
+ * SoundTouch AudioParam. Neither slider writes the other one's value, and both accept a typed
+ * value in the readout field.
  */
 export default function AudioTuningControls({
   tempo,
@@ -76,15 +77,14 @@ export default function AudioTuningControls({
           sx={{ flex: 1 }}
           data-testid="tempo-slider"
         />
-        <Typography
-          variant="body2"
-          fontFamily={MonospaceFontFamily}
-          textAlign="right"
-          sx={{ width: valueWidth(), flexShrink: 0 }}
-          data-testid="tempo-value"
-        >
-          {formatTempo(tempo)}
-        </Typography>
+        <NumberField
+          value={tempo}
+          format={formatTempo}
+          parse={parseTempoInput}
+          onCommit={onTempoChange}
+          label={GetLocalizedString(Localization.PlayerTabTempoValue)}
+          testId="tempo-input"
+        />
       </Stack>
 
       <Stack direction="row" alignItems="center" spacing={1.25} paddingTop={0.25}>
@@ -99,7 +99,7 @@ export default function AudioTuningControls({
           value={pitchSemitones}
           min={MinPitchSemitones}
           max={MaxPitchSemitones}
-          step={1}
+          step={PitchStep}
           size="small"
           aria-label={GetLocalizedString(Localization.PlayerTabPitch)}
           getAriaValueText={() => formatPitchSemitones(pitchSemitones)}
@@ -109,15 +109,14 @@ export default function AudioTuningControls({
           sx={{ flex: 1 }}
           data-testid="pitch-slider"
         />
-        <Typography
-          variant="body2"
-          fontFamily={MonospaceFontFamily}
-          textAlign="right"
-          sx={{ width: valueWidth(), flexShrink: 0 }}
-          data-testid="pitch-value"
-        >
-          {formatPitchSemitones(pitchSemitones)}
-        </Typography>
+        <NumberField
+          value={pitchSemitones}
+          format={formatPitchSemitones}
+          parse={parsePitchInput}
+          onCommit={onPitchChange}
+          label={GetLocalizedString(Localization.PlayerTabPitchValue)}
+          testId="pitch-input"
+        />
       </Stack>
 
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
@@ -139,6 +138,14 @@ export default function AudioTuningControls({
           {GetLocalizedString(Localization.PlayerTabResetTuning)}
         </Button>
       </Stack>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        fontFamily={NoFontFamily}
+        sx={{ display: "block" }}
+      >
+        {GetLocalizedString(Localization.PlayerTabTuningInputHint)}
+      </Typography>
       {errorMessage && (
         <Typography
           variant="caption"

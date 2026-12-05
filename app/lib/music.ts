@@ -22,12 +22,21 @@ export function musicIdFor(
   return musics[selection];
 }
 
-/** Playable URL for a character's current track, or null when there is none. */
+/**
+ * Playable URL for a character's current track, or null when there is none. A per-song local
+ * source wins over the cloud one; the cloud map is keyed by music id, so the override follows
+ * the track rather than the character.
+ */
 export function musicSourceFor(
-  globalData: GlobalData, musicSelection: MusicSelectionMap, characterId: CharacterId,
+  globalData: GlobalData,
+  musicSelection: MusicSelectionMap,
+  characterId: CharacterId,
+  localSources?: Map<MusicUniqueId, string>,
 ): string | null {
   const musicId = musicIdFor(globalData, musicSelection, characterId);
   if (musicId === null) { return null; }
+  const local = localSources?.get(musicId);
+  if (local) { return local; }
   return globalData.sources.get(musicId) || null;
 }
 

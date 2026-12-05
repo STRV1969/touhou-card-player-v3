@@ -259,6 +259,11 @@ export default function Home() {
                 volume={player.volume}
                 tempo={player.tempo}
                 pitchSemitones={player.pitchSemitones}
+                sine={player.sine}
+                wobble={player.wobble}
+                wobbleActive={player.wobbleActive}
+                reverse={player.reverse}
+                reverseImmediate={player.reverseImmediate}
                 audioEngineError={player.audioEngineError}
                 setCharacterTemporaryDisabled={setCharacterTemporaryDisabled}
                 setPlayingOrder={setPlayingOrder}
@@ -268,6 +273,9 @@ export default function Home() {
                 setVolume={player.setVolume}
                 setTempo={player.setTempo}
                 setPitchSemitones={player.setPitchSemitones}
+                setSine={player.setSine}
+                setWobble={player.setWobble}
+                setReverse={player.setReverse}
                 resetAudioTuning={player.resetAudioTuning}
                 onPreviousMusic={player.previous}
                 onNextMusic={player.next}
@@ -314,6 +322,10 @@ export default function Home() {
                 setMusicSelection={setMusicSelection}
                 setPlayingOrder={setPlayingOrder}
                 setCurrentCharacterId={setCurrentCharacterId}
+                reverseImmediate={player.reverseImmediate}
+                setReverseImmediate={player.setReverseImmediate}
+                localSources={player.localSources}
+                setLocalSource={player.setLocalSource}
               ></ConfigTab>
             </TabContainer>,
             <TabContainer key="game-tab">

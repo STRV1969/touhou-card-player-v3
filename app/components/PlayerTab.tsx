@@ -10,11 +10,15 @@ import {
 import { musicInfoFor } from "../lib/music";
 import PlayerControl from "./PlayerControl";
 import MusicCardDisplay from "./MusicCardDisplay";
+import SineControls from "./SineControls";
+import WobbleControls from "./WobbleControls";
 import { CardBackgroundState, CharacterCard } from "./CharacterCard";
 import { RefObject, useEffect, useState } from "react";
 import { GetLocalizedString, Localization } from "../types/Localization";
 import { NoFontFamily } from "./Theme";
 import { useWindowWidth } from "../lib/useWindowWidth";
+import type { SineSetting } from "../lib/sine";
+import type { WobbleSetting, WobbleState } from "../lib/wobble";
 
 
 export interface PlayerTabProps {
@@ -30,6 +34,11 @@ export interface PlayerTabProps {
   volume: number;
   tempo: number;
   pitchSemitones: number;
+  sine: SineSetting;
+  wobble: WobbleSetting;
+  wobbleActive: WobbleState;
+  reverse: boolean;
+  reverseImmediate: boolean;
   audioEngineError?: string;
   setCharacterTemporaryDisabled: (map: Map<CharacterId, boolean>) => void;
   setPlayingOrder: (order: Array<CharacterId>) => void;
@@ -39,6 +48,9 @@ export interface PlayerTabProps {
   setVolume: (volume: number) => void;
   setTempo: (tempo: number) => void;
   setPitchSemitones: (semitones: number) => void;
+  setSine: (setting: SineSetting) => void;
+  setWobble: (setting: WobbleSetting) => void;
+  setReverse: (reverse: boolean) => void;
   resetAudioTuning: () => void;
   onNextMusic: () => void;
   onPreviousMusic: () => void;
@@ -56,6 +68,11 @@ export default function PlayerTab({
   volume, setVolume,
   tempo, pitchSemitones, audioEngineError,
   setTempo, setPitchSemitones, resetAudioTuning,
+  sine, setSine,
+  wobble, setWobble,
+  wobbleActive,
+  reverse, setReverse,
+  reverseImmediate,
 }: PlayerTabProps) {
 
   const [hoveringCharacterId, setHoveringCharacterId] = useState<CharacterId | null>(null);
@@ -339,7 +356,66 @@ export default function PlayerTab({
                 });
               }}
             >{GetLocalizedString(Localization.PlayerTabRandomTempo)}</Button>
+            <Button
+              variant={sine.enabled ? "contained" : "outlined"}
+              sx={{ width: "8rem", fontFamily: NoFontFamily }}
+              onClick={() => {
+                setSine({ ...sine, enabled: !sine.enabled });
+              }}
+            >{GetLocalizedString(Localization.PlayerTabSineWave)}</Button>
+            <Button
+              variant={wobble.enabled ? "contained" : "outlined"}
+              sx={{ width: "8rem", fontFamily: NoFontFamily }}
+              onClick={() => {
+                setWobble({ ...wobble, enabled: !wobble.enabled });
+              }}
+            >{GetLocalizedString(Localization.PlayerTabWobble)}</Button>
+            <Button
+              variant={reverse ? "contained" : "outlined"}
+              sx={{ width: "8rem", fontFamily: NoFontFamily }}
+              onClick={() => { setReverse(!reverse); }}
+            >{GetLocalizedString(Localization.PlayerTabReverse)}</Button>
           </Stack>
+          {reverse && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              fontFamily={NoFontFamily}
+              sx={{ textAlign: "center" }}
+              data-testid="reverse-hint"
+            >
+              {GetLocalizedString(
+                reverseImmediate
+                  ? Localization.PlayerTabReverseHintImmediate
+                  : Localization.PlayerTabReverseHint,
+              )}
+            </Typography>
+          )}
+          {sine.enabled && (
+            <Stack direction="row" width="100%" justifyContent="center">
+              <SineControls
+                spectrum={sine.spectrum}
+                timbre={sine.timbre}
+                frequency={sine.frequency}
+                amplitude={sine.amplitude}
+                voices={sine.voices}
+                onSpectrumChange={(spectrum) => { setSine({ ...sine, spectrum }); }}
+                onTimbreChange={(timbre) => { setSine({ ...sine, timbre }); }}
+                onFrequencyChange={(hz) => { setSine({ ...sine, frequency: hz }); }}
+                onAmplitudeChange={(amplitude) => { setSine({ ...sine, amplitude }); }}
+                onVoicesChange={(voices) => { setSine({ ...sine, voices }); }}
+              />
+            </Stack>
+          )}
+          {wobble.enabled && (
+            <Stack direction="row" width="100%" justifyContent="center">
+              <WobbleControls
+                setting={wobble}
+                active={wobbleActive}
+                onChange={setWobble}
+              />
+            </Stack>
+          )}
           <Stack direction="row" paddingTop={1} spacing={1} width="100%" alignItems="center" justifyContent="center">
             <TextField
               label={GetLocalizedString(Localization.PlayerTabPlaybackDurationLabel)}

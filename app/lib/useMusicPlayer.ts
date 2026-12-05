@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  CharacterId, createPlayingOrder, GlobalData, MusicSelectionMap,
+  CharacterId, createPlayingOrder, GlobalData, MusicSelectionMap, MusicUniqueId,
   PlaybackSetting, PlaybackState,
 } from "../types/Configs";
 import {
@@ -15,9 +15,17 @@ import {
 } from "./audioTuning";
 import { musicSourceFor } from "./music";
 import {
-  loadAudioPitchSemitones, loadAudioTempo, loadVolume,
-  saveAudioPitchSemitones, saveAudioTempo, saveVolume,
+  loadAudioPitchSemitones, loadAudioTempo, loadLocalSources, loadReverse,
+  loadReverseImmediate, loadSineSetting, loadVolume, loadWobbleSetting,
+  saveAudioPitchSemitones, saveAudioTempo, saveLocalSources, saveReverse,
+  saveReverseImmediate, saveSineSetting, saveVolume, saveWobbleSetting,
 } from "./persistence";
+import { normalizeSineSetting } from "./sine";
+import type { SineSetting } from "./sine";
+import { normalizeWobbleSetting, resolveWobbleState } from "./wobble";
+import type { WobbleSetting, WobbleState } from "./wobble";
+import { reverseAudioToObjectUrl, swapPositionForReverse } from "./reverseAudio";
+import { withLocalSource } from "./localSources";
 import {
   createSoundTouchEngine, isAudioWorkletSupported,
 } from "./soundTouchEngine";
@@ -73,6 +81,36 @@ export type MusicPlayerStore = {
   /** Independent key shift in semitones; 0 is the original pitch. */
   pitchSemitones: number;
   setPitchSemitones: (semitones: number) => void;
+  /**
+   * Spectrum-sine shaping: the music's spectrum is multiplied by a sine wave over frequency
+   * (a notch comb), so this filters the playback instead of adding a tone to it.
+   */
+  /**
+   * The two sine stages, driven by one option: the spectral comb that multiplies the spectrum
+   * by a sine wave, and the resynthesis that turns the track into pure sine waves.
+   */
+  sine: SineSetting;
+  setSine: (setting: SineSetting) => void;
+  /** Periodic sine swing of the playback speed and of the key, with optional per-track draws. */
+  wobble: WobbleSetting;
+  setWobble: (setting: WobbleSetting) => void;
+  /** The values the current track actually uses (a random draw where the switch is on). */
+  wobbleActive: WobbleState;
+  /**
+   * Reversed playback. The switch only takes effect from the next track on: the state is
+   * captured when a track starts, so flipping it never restarts what is already playing.
+   */
+  reverse: boolean;
+  setReverse: (reverse: boolean) => void;
+  /** When true, toggling Reverse re-prepares the current track instead of the next one. */
+  reverseImmediate: boolean;
+  setReverseImmediate: (immediate: boolean) => void;
+  /**
+   * Per-song local audio addresses. A song with an entry plays from that address instead of
+   * the cloud source; removing the entry puts it back on the cloud.
+   */
+  localSources: Map<MusicUniqueId, string>;
+  setLocalSource: (musicId: MusicUniqueId, address: string | null) => void;
   /** Applies a peer's tuning without overwriting this device's saved solo preferences. */
   setRemoteAudioTuning: (tempo: number, pitchSemitones: number) => void;
   /** Clients follow the host's random draws instead of drawing independent values. */
@@ -124,6 +162,20 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
   const [pitchSemitones, setPitchSemitonesState] = useState<number>(
     () => loadAudioPitchSemitones(),
   );
+  const [sine, setSineState] = useState<SineSetting>(() => loadSineSetting());
+  const [wobble, setWobbleState] = useState<WobbleSetting>(
+    () => normalizeWobbleSetting(loadWobbleSetting()),
+  );
+  const [wobbleActive, setWobbleActiveState] = useState<WobbleState>(
+    () => resolveWobbleState(wobble),
+  );
+  const [reverse, setReverseState] = useState<boolean>(() => loadReverse());
+  const [reverseImmediate, setReverseImmediateState] = useState<boolean>(
+    () => loadReverseImmediate(),
+  );
+  const [localSources, setLocalSourcesState] = useState<Map<MusicUniqueId, string>>(
+    () => loadLocalSources(),
+  );
   const [audioEngineError, setAudioEngineError] = useState<string>("");
   const [musicStartTimestamp, setMusicStartTimestamp] = useState<number>(0);
   const [inGame, setInGame] = useState<boolean>(false);
@@ -138,7 +190,21 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
   const randomTuningSuppressedRef = useRef<boolean>(false);
   const tuningRef = useRef({ tempo, pitchSemitones });
   const volumeRef = useRef(volume);
+  const sineRef = useRef<SineSetting>(sine);
+  const wobbleRef = useRef<WobbleSetting>(wobble);
+  const wobbleActiveRef = useRef<WobbleState>(wobbleActive);
   const randomizedCharacterRef = useRef<CharacterId | "">("");
+  // Reverse is captured per track: the switch only changes what the *next* track does.
+  const reverseRef = useRef<boolean>(reverse);
+  const reverseImmediateRef = useRef<boolean>(reverseImmediate);
+  const trackReverseRef = useRef<boolean>(reverse);
+  // The source currently loaded, so an unchanged track is never re-decoded or restarted.
+  const preparedKeyRef = useRef<string>("");
+  const reverseTokenRef = useRef<number>(0);
+  const reversedBlobUrlRef = useRef<string | null>(null);
+  // Bumped when the current track has to be re-prepared (Reverse switched immediately).
+  const [sourceRevision, setSourceRevision] = useState<number>(0);
+  const resumePositionRef = useRef<{ characterId: CharacterId; time: number } | null>(null);
 
   // Keep the latest values available to <audio> event handlers without re-binding them.
   const stateRef = useRef({ playbackSetting, playbackState });
@@ -146,8 +212,87 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
     stateRef.current = { playbackSetting, playbackState };
   }, [playbackSetting, playbackState]);
 
-  const setVolume = useCallback((newVolume: number) => {
-    const nextVolume = Math.min(1, Math.max(0, Number.isFinite(newVolume) ? newVolume : 1));
+  /**
+   * The sine stages filter whatever the track plays, so they need no transport gating: with the
+   * option off both worklets bypass (no latency, no FFT), and switching it on starts them. The
+   * volume stage sits after them, so the volume slider still mutes everything.
+   */
+  const applySine = useCallback(() => {
+    engineRef.current?.setSine(sineRef.current);
+  }, []);
+
+  const setSine = useCallback((setting: SineSetting) => {
+    const next = normalizeSineSetting(setting);
+    sineRef.current = next;
+    setSineState(next);
+    saveSineSetting(next);
+    applySine();
+  }, [applySine]);
+
+  /**
+   * Wobble modulates the graph's gain and pitch params directly, so it needs no gating. The
+   * applied values come from `wobbleActive`, which a new track re-draws when a random switch is
+   * on; editing the settings re-draws immediately so a range tweak is audible at once.
+   */
+  const applyWobble = useCallback(() => {
+    engineRef.current?.setWobble(wobbleActiveRef.current);
+  }, []);
+
+  const drawAndApplyWobble = useCallback((setting: WobbleSetting) => {
+    const next = resolveWobbleState(setting);
+    wobbleActiveRef.current = next;
+    setWobbleActiveState(next);
+    applyWobble();
+  }, [applyWobble]);
+
+  const setWobble = useCallback((setting: WobbleSetting) => {
+    const next = normalizeWobbleSetting(setting);
+    wobbleRef.current = next;
+    setWobbleState(next);
+    saveWobbleSetting(next);
+    drawAndApplyWobble(next);
+  }, [drawAndApplyWobble]);
+
+  /**
+   * Records the request. By default only the *next* track picks it up; with "immediate" on, the
+   * current track is re-prepared right away and resumes at the mirrored position.
+   */
+  const setReverse = useCallback((next: boolean) => {
+    const value = next === true;
+    const changed = value !== reverseRef.current;
+    reverseRef.current = value;
+    setReverseState(value);
+    saveReverse(value);
+    if (!changed || !reverseImmediateRef.current) { return; }
+
+    const audio = audioRef.current;
+    if (!audio || currentCharacterId === "") { return; }
+    resumePositionRef.current = {
+      characterId: currentCharacterId,
+      time: swapPositionForReverse(audio.currentTime, audio.duration),
+    };
+    trackReverseRef.current = value;
+    preparedKeyRef.current = "";
+    setSourceRevision((revision) => revision + 1);
+  }, [currentCharacterId]);
+
+  const setReverseImmediate = useCallback((immediate: boolean) => {
+    const value = immediate === true;
+    reverseImmediateRef.current = value;
+    setReverseImmediateState(value);
+    saveReverseImmediate(value);
+  }, []);
+
+  /** Remembers one song's local address; the current track reloads if it is that song. */
+  const setLocalSource = useCallback((musicId: MusicUniqueId, address: string | null) => {
+    setLocalSourcesState((current) => {
+      const next = withLocalSource(current, musicId, address);
+      saveLocalSources(next);
+      return next;
+    });
+  }, []);
+
+  const setVolume = useCallback((newVolume: number) => {    const nextVolume = Math.min(1, Math.max(0, Number.isFinite(newVolume) ? newVolume : 1));
     volumeRef.current = nextVolume;
     setVolumeState(nextVolume);
     saveVolume(nextVolume);
@@ -270,6 +415,8 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
       tempo: tuningRef.current.tempo,
       pitchSemitones: tuningRef.current.pitchSemitones,
       volume: volumeRef.current,
+      sine: sineRef.current,
+      wobble: wobbleActiveRef.current,
     }).then((engine) => {
       if (!mountedRef.current) {
         void engine.dispose();
@@ -281,6 +428,9 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
       engine.setVolume(volumeRef.current);
       engine.setTempo(tuningRef.current.tempo);
       engine.setPitchSemitones(tuningRef.current.pitchSemitones);
+      // Stages that were already switched on must not wait for the next state change.
+      applySine();
+      applyWobble();
       setAudioEngineError("");
 
       // Development / ?audioDebug=1 hook used by the local smoke test. It exposes the real
@@ -303,8 +453,7 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
     });
     enginePromiseRef.current = promise;
     return promise;
-  }, []);
-
+  }, [applySine, applyWobble]);
   const startAudioElement = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) { return; }
@@ -319,8 +468,8 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
   // region music lookup
 
   const getMusicSourceUrl = useCallback((character: CharacterId): string | null => {
-    return musicSourceFor(globalData, musicSelection, character);
-  }, [globalData, musicSelection]);
+    return musicSourceFor(globalData, musicSelection, character, localSources);
+  }, [globalData, musicSelection, localSources]);
 
   // region transport
 
@@ -480,8 +629,14 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
   }, [resetPauseTimeout, setRandomPlaybackPosition]);
 
   const handleAudioLoadedMetadata = useCallback(() => {
-    if (audioRef.current) {
-      setDuration(audioRef.current.duration);
+    const audio = audioRef.current;
+    if (!audio) { return; }
+    setDuration(audio.duration);
+    // A direction switch asked to keep the place: seek once the new source knows its length.
+    const resume = resumePositionRef.current;
+    resumePositionRef.current = null;
+    if (resume && Number.isFinite(audio.duration) && audio.duration > 0) {
+      audio.currentTime = Math.min(audio.duration, Math.max(0, resume.time));
     }
   }, []);
 
@@ -541,18 +696,91 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
     if (countdownAudioRef.current) { countdownAudioRef.current.volume = volume; }
   }, [volume]);
 
+  // Keep both sine stages in step with their settings; they are filters, so the transport
+  // state and the volume are none of their business.
+  useEffect(() => {
+    sineRef.current = sine;
+    applySine();
+  }, [sine, applySine]);
+
+  // The wobble setting is mirrored here; the *applied* values are drawn per track below.
+  useEffect(() => {
+    wobbleRef.current = wobble;
+  }, [wobble]);
+
+  // Every new track draws its own wobble values when a random switch is on.
+  useEffect(() => {
+    if (!ready || currentCharacterId === "") { return; }
+    drawAndApplyWobble(wobbleRef.current);
+  }, [ready, currentCharacterId, drawAndApplyWobble]);
+
+  useEffect(() => {
+    reverseRef.current = reverse;
+  }, [reverse]);
+
+  useEffect(() => {
+    reverseImmediateRef.current = reverseImmediate;
+  }, [reverseImmediate]);
+
+  // A track that is starting fixes the reverse state it will play with. Declared before the
+  // source effect so it runs first in the same commit.
+  useEffect(() => {
+    if (!ready || currentCharacterId === "") { return; }
+    trackReverseRef.current = reverseRef.current;
+  }, [ready, currentCharacterId]);
+
   useEffect(() => {
     if (!ready || currentCharacterId === "") { return; }
     const audio = audioRef.current;
     if (!audio) { return; }
     const sourceUrl = getMusicSourceUrl(currentCharacterId);
-    if (sourceUrl) {
-      audio.src = sourceUrl;
-      audio.load();
-    } else {
-      audio.src = "";
+    const shouldReverse = trackReverseRef.current;
+    const key = `${currentCharacterId}|${shouldReverse ? "reverse" : "forward"}`
+      + `|${sourceUrl ?? ""}|${sourceRevision}`;
+    if (preparedKeyRef.current === key) { return; }
+    preparedKeyRef.current = key;
+
+    // A "resume here" request only belongs to the character it was made for.
+    if (resumePositionRef.current?.characterId !== currentCharacterId) {
+      resumePositionRef.current = null;
     }
-  }, [ready, currentCharacterId, getMusicSourceUrl]);
+
+    // Any preparation still running belongs to a track that is no longer current.
+    const token = reverseTokenRef.current + 1;
+    reverseTokenRef.current = token;
+
+    const load = (url: string) => {
+      if (token !== reverseTokenRef.current) { return; }
+      audio.src = url;
+      audio.load();
+    };
+
+    if (!sourceUrl) {
+      load("");
+      return;
+    }
+    if (!shouldReverse) {
+      load(sourceUrl);
+      return;
+    }
+
+    // Reversing means decode + flip + re-encode, so the track starts a moment later.
+    load("");
+    void reverseAudioToObjectUrl(sourceUrl)
+      .then((blobUrl) => {
+        if (token !== reverseTokenRef.current) {
+          URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        if (reversedBlobUrlRef.current) { URL.revokeObjectURL(reversedBlobUrlRef.current); }
+        reversedBlobUrlRef.current = blobUrl;
+        load(blobUrl);
+      })
+      .catch((error: unknown) => {
+        console.error("[audio] Could not reverse the track; playing it normally:", error);
+        load(sourceUrl);
+      });
+  }, [ready, currentCharacterId, getMusicSourceUrl, sourceRevision]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -562,6 +790,10 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
       engineRef.current = null;
       enginePromiseRef.current = null;
       if (engine) { void engine.dispose(); }
+      if (reversedBlobUrlRef.current) {
+        URL.revokeObjectURL(reversedBlobUrlRef.current);
+        reversedBlobUrlRef.current = null;
+      }
       if (typeof window !== "undefined") {
         delete (window as typeof window & { __touhouAudio?: unknown }).__touhouAudio;
       }
@@ -588,6 +820,17 @@ export function useMusicPlayer(options: MusicPlayerOptions): MusicPlayerStore {
     setTempo,
     pitchSemitones,
     setPitchSemitones,
+    sine,
+    setSine,
+    wobble,
+    setWobble,
+    wobbleActive,
+    reverse,
+    setReverse,
+    reverseImmediate,
+    setReverseImmediate,
+    localSources,
+    setLocalSource,
     setRemoteAudioTuning,
     setRandomTuningSuppressed,
     resetAudioTuning,

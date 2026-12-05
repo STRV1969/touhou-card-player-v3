@@ -1,3 +1,47 @@
+## 2026-12-04
+* Added per-song local audio addresses. Each row of the Config tab's single-music list has a
+  folder button that opens a dialog for the selected track: a local address (`./local/x.mp3` or
+  any URL) makes that song play from it instead of the cloud, and "Use cloud" clears the
+  override. Overrides are keyed by music id and stored under `localSources`, so they follow the
+  track, survive reloads, and apply immediately to the song that is playing.
+* Added **Reverse** to the Player tab: tracks play backwards from the next track on, in both
+  directions — flipping the switch never restarts the track that is already playing. Because a
+  media element cannot play backwards, the track is fetched, decoded, sample-flipped and
+  re-encoded as a WAV blob (`app/lib/reverseAudio.ts`) that the same element plays, so tempo,
+  pitch, sine and wobble all keep working. Reversal costs one decode + encode before the track
+  starts; the blob is revoked when the next track is prepared.
+* Added a **Playback** drawer to the Config tab with "Reverse takes effect immediately". With it
+  on, flipping Reverse re-prepares the current track instead of waiting for the next one, and
+  resumes at the mirrored position (`duration - currentTime`).
+* Added a **Wobble** option to the Player tab: a slow sine swing of the playback speed and/or of
+  the key. Each stage has its own switch, **Period** (0.2–10 s) and **Range** (speed ±0–50 % of
+  the tempo, pitch ±0–12 semitones). The speed stage is driven by a 50 Hz timer that moves the
+  media element's `playbackRate` and SoundTouch's compensating `playbackRate` together, so the key
+  stays put; the pitch stage is an oscillator into `stNode.pitch`. A very fast speed swing
+  outruns the stretch compensation and leaves a little pitch warble. Settings are stored locally.
+* Each of the wobble's four values now has a **shuffle** button: with it on, a new value is drawn
+  at the start of every track from that value's own min–max interval, which is edited in the two
+  small fields under the slider. Turning it off restores the fixed slider value; the draws are
+  snapped to the slider grid and clamped to the supported range.
+* Tempo and pitch are now continuous: the sliders move on a 0.01x and 0.1-semitone grid, and each
+  value readout is an editable field. A typed value outside the supported range is replaced by the
+  nearest allowed one, a value that is not a number leaves the current setting untouched, and
+  Escape cancels the edit. Enter, Tab or leaving the field commits it, and the committed value is
+  snapped to the slider's grid, so typed and dragged values are stored the same way.
+* Added a single **Sine Wave** option to the Player tab that opens a panel with two independent
+  stages, each with its own switch:
+  * **Spectrum comb** — multiplies the music's spectrum by a sine wave over frequency
+    (**Frequency** = notch spacing, 30–2000 Hz; **Amplitude** = depth, 0–100 %). The multiplier
+    never exceeds 1, so shaping only removes energy.
+  * **Sine timbre** — rebuilds the track from the strongest spectral peaks of every STFT frame
+    (**Sinusoids**, 1–64), so the melody and harmony stay but the original instruments are
+    replaced by pure sine waves.
+  Both stages are AudioWorklets (`public/spectrum-sine-processor.js`,
+  `public/sine-timbre-processor.js`) using an STFT with Hann analysis/synthesis windows at 50 %
+  overlap. A stage that is switched off is a bit-exact, latency-free passthrough; a running STFT
+  costs ~21 ms of latency. The settings are stored locally, and the measured DSP of both
+  processors is covered by unit tests that run the real worklets in Node.
+
 ## 2026-11-25
 * Network games now synchronize the host's independent tempo and pitch to connected players and
   observers, including changes made during a match. Tuning uses a lightweight event that does not
