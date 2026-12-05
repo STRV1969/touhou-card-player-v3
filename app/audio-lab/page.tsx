@@ -25,7 +25,9 @@ import type {
   SoundTouchEngine,
 } from "../lib/soundTouchEngine";
 
-const DemoTrack = "/audio-lab-demo.wav";
+// Relative so the demo track also resolves when the site is served from a base path
+// (e.g. GitHub Pages project sites at /<repo>/).
+const DemoTrack = "./audio-lab-demo.wav";
 
 export default function AudioLabPage() {
   const audioRef = useRef<HTMLAudioElement | null>(null);

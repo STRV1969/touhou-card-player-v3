@@ -125,7 +125,8 @@ export async function createSoundTouchEngine(
   // Stay inside the user gesture for the initial resume; registration can finish afterwards.
   const initialResume = context.resume().catch(() => undefined);
   const processorUrl = new URL(
-    options.processorUrl ?? "/soundtouch-processor.js", window.location.href,
+    // Relative to the document so it also works under a deployment base path (GitHub Pages).
+    options.processorUrl ?? "./soundtouch-processor.js", window.location.href,
   ).href;
 
   let stNode: SoundTouchNodeInstance | null = null;
